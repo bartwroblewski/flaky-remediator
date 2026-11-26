@@ -1,0 +1,148 @@
+name: Remediate Flaky Test Agent
+
+on:
+  repository_dispatch:
+    types: [remediate-flaky-test]
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: 'Target repository (owner/repo)'
+        required: true
+        default: 'bartwroblewski/flaky-bench'
+        type: string
+      commit:
+        description: 'Commit SHA or branch'
+        required: true
+        default: 'main'
+        type: string
+      run_id:
+        description: 'GitHub Actions Run ID'
+        required: false
+        default: 'manual'
+        type: string
+      payload_json:
+        description: 'JSON payload of test failures'
+        required: true
+        type: string
+
+jobs:
+  remediate:
+      runs-on: ubuntu-latest
+      permissions:
+        contents: write
+        pull-requests: write
+
+      steps:
+        - name: Extract Payload Data
+          id: parse
+          shell: python3
+          run: |
+            import json
+            import os
+
+            event_name = "${{ github.event_name }}"
+            print(f"Event name: {event_name}")
+
+            if event_name == "repository_dispatch":
+                payload = ${{ toJson(github.event.client_payload) }}
+            elif event_name == "workflow_dispatch":
+                inputs = ${{ toJson(github.event.inputs) }}
+                repo = inputs.get("repository")
+                commit = inputs.get("commit")
+                run_id = inputs.get("run_id")
+                try:
+                    failures = json.loads(inputs.get("payload_json", "[]"))
+                except Exception as e:
+                    print(f"Failed to parse payload_json: {e}")
+                    failures = []
+                payload = {
+                    "repository": repo,
+                    "commit": commit,
+                    "run_id": run_id,
+                    "failures": failures
+                }
+            else:
+                payload = {}
+
+            print("Payload parsed successfully:")
+            print(json.dumps(payload, indent=2))
+
+            # Set outputs and env
+            with open(os.environ["GITHUB_OUTPUT"], "a") as gh_out:
+                gh_out.write(f"repository={payload.get('repository')}\n")
+                gh_out.write(f"commit={payload.get('commit')}\n")
+                gh_out.write(f"run_id={payload.get('run_id')}\n")
+
+            with open("failure_payload.json", "w") as f:
+                json.dump(payload, f, indent=2)
+
+        - name: Checkout Target Repository
+          uses: actions/checkout@v4
+          with:
+            repository: ${{ steps.parse.outputs.repository }}
+            ref: ${{ steps.parse.outputs.commit }}
+            token: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
+            path: target-repo
+
+        - name: Checkout Flaky Remediator Agent
+          uses: actions/checkout@v4
+          with:
+            repository: ${{ github.repository }}
+            token: ${{ secrets.GITHUB_TOKEN }}
+            path: flaky-remediator
+
+        - name: Set up Python
+          uses: actions/setup-python@v5
+          with:
+            python-version: '3.11'
+            cache: 'pip'
+
+        - name: Install Dependencies
+          run: |
+            python -m pip install --upgrade pip
+            # Install target repo dependencies if pyproject.toml / requirements.txt exists
+            cd target-repo
+            if [ -f pyproject.toml ] || [ -f setup.py ] || [ -f requirements.txt ]; then
+              pip install -e . || pip install -r requirements.txt || true
+            fi
+            pip install pytest
+            cd ../flaky-remediator
+            pip install -r requirements.txt
+
+        - name: Run PydanticAI Remediation Agent
+          env:
+            GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+            FAILURE_PAYLOAD: ${{ toJSON(github.event.client_payload || github.event.inputs.payload_json) }}
+          run: |
+            # Change working directory to target-repo so agent operates on target repo code
+            cd target-repo
+            export FAILURE_PAYLOAD="$(cat ../failure_payload.json)"
+            python ../flaky-remediator/agent.py
+
+        - name: Create Pull Request with Remediation
+          env:
+            GH_TOKEN: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
+          run: |
+            cd target-repo
+            git status
+            git diff
+            
+            if [ -n "$(git status --porcelain)" ]; then
+              git config --global user.name "Flaky Remediator Bot"
+              git config --global user.email "flaky-remediator@bot.local"
+              
+              BRANCH_NAME="fix/flaky-test-${{ steps.parse.outputs.run_id }}"
+              git checkout -b "$BRANCH_NAME"
+              git add .
+              git commit -m "fix(tests): remediate flaky test identified in run ${{ steps.parse.outputs.run_id }}"
+              git push origin "$BRANCH_NAME" --force
+              
+              # Create PR using gh CLI
+              gh pr create \
+                --title "🤖 Auto-remediation for flaky test (Run ${{ steps.parse.outputs.run_id }})" \
+                --body "This PR was automatically generated by the PydanticAI + Gemini flaky test remediator agent running in `flaky-remediator`.\n\nIt investigates test failure report from run **${{ steps.parse.outputs.run_id }}** at commit `${{ steps.parse.outputs.commit }}`." \
+                --base main \
+                --head "$BRANCH_NAME" || echo "PR creation failed or PR already exists"
+            else
+              printenv "No changes made by agent."
+            fi
