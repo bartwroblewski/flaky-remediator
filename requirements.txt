@@ -1,6 +1,0 @@
-pydantic-ai
-google-genai
-pytest
-pydantic
-httpx
-pyyaml
