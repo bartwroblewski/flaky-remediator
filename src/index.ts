@@ -1,41 +1,15 @@
 import readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
-import { createAgentSession, ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { createAgentSession } from "@earendil-works/pi-coding-agent";
+import { createAgentSettings } from "./settings.js";
 
-// Ensure Gemini API key is available
-const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-if (!apiKey) {
-  console.error("\x1b[31mError: GEMINI_API_KEY is not set.\x1b[0m");
-  console.error("Please provide your Gemini API key via the GEMINI_API_KEY environment variable.");
-  process.exit(1);
-}
-
-// Prefer GEMINI_API_KEY if not already set
-if (!process.env.GEMINI_API_KEY) {
-  process.env.GEMINI_API_KEY = apiKey;
-}
-
-const modelId = process.env.GEMINI_MODEL || "gemini-3.8-flash";
 const cwd = process.env.WORKSPACE_DIR || process.cwd();
+const settingsManager = createAgentSettings({ cwd });
 
-// Initialize Pi Model Runtime
-const modelRuntime = await ModelRuntime.create();
-await modelRuntime.setRuntimeApiKey("google", apiKey);
-
-// Validate and retrieve the Gemini model
-const model = modelRuntime.getModel("google", modelId);
-if (!model) {
-  console.error(`\x1b[31mError: Gemini model "${modelId}" was not found.\x1b[0m`);
-  const available = modelRuntime.getAllModels().filter((m) => m.provider === "google");
-  console.error(`Available models: ${available.map((m) => m.id).join(", ")}`);
-  process.exit(1);
-}
-
-// Create the Pi Agent Session
+// Create the Pi Agent Session using SettingsManager
 const { session } = await createAgentSession({
-  modelRuntime,
-  model,
   cwd,
+  settingsManager,
 });
 
 // Subscribe to agent session events for output streaming and tool activity
@@ -80,7 +54,7 @@ if (cliArgs.length > 0) {
 
 // Interactive REPL mode: No arguments passed
 console.log(`\x1b[1;34m=== Pi Agent (Gemini) ===\x1b[0m`);
-console.log(`Model:     \x1b[33m${model.provider}/${model.id}\x1b[0m`);
+console.log(`Model:     \x1b[33m${session.model?.provider}/${session.model?.id}\x1b[0m`);
 console.log(`Workspace: \x1b[33m${cwd}\x1b[0m`);
 console.log(`Tools:     \x1b[33m${session.getActiveToolNames().join(", ")}\x1b[0m`);
 console.log(`Type your prompt and press Enter. Type 'exit' or 'quit' to end the session.\n`);

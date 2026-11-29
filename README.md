@@ -133,7 +133,8 @@ You can also run the agent directly on your host machine if you have Node.js 22+
 ├── package.json            # Project dependencies (@earendil-works/pi-coding-agent)
 ├── tsconfig.json           # TypeScript configuration (ES2022/NodeNext)
 ├── src/
-│   └── index.ts            # Pi SDK agent implementation
+│   ├── index.ts            # Pi SDK agent session lifecycle & REPL prompt loop
+│   └── settings.ts         # SettingsManager configuration (Gemini overrides)
 ├── workspace/              # Default host directory mounted to container /workspace
 ├── .env.example            # Environment variables template
 └── README.md
