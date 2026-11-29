@@ -1,0 +1,12 @@
+services:
+  agent:
+    build: .
+    environment:
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.8-flash}
+      - WORKSPACE_DIR=/workspace
+    volumes:
+      - ${WORKSPACE_PATH:-./workspace}:/workspace
+    working_dir: /workspace
+    stdin_open: true
+    tty: true
