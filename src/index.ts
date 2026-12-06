@@ -1,4 +1,10 @@
-import { createAgentSession, SessionManager } from "@earendil-works/pi-coding-agent";
+import {
+  createAgentSession,
+  DefaultResourceLoader,
+  getAgentDir,
+  SessionManager,
+} from "@earendil-works/pi-coding-agent";
+import piOtelExtension from "pi-otel";
 import { createAgentSettings } from "./settings.js";
 
 export interface FailureItem {
@@ -18,8 +24,42 @@ export interface RunAgentOptions {
   cwd?: string;
 }
 
+function buildPrompt(payload: FlakyRemediatorPayload): string {
+  const failures = payload.failures
+    .map(
+      (failure, index) => [
+        `### Failure ${index + 1}: ${failure.test}`,
+        `Message: ${failure.message}`,
+        "Traceback:",
+        "```text",
+        failure.traceback,
+        "```",
+      ].join("\n")
+    )
+    .join("\n\n");
+
+  return [
+    "You are remediating flaky tests in a repository.",
+    "",
+    `Run ID: ${payload.run_id}`,
+    `Repository: ${payload.repository}`,
+    `Commit: ${payload.commit}`,
+    `Failing tests: ${payload.failures.length}`,
+    "",
+    "Investigate the failures, identify likely flakiness causes, make minimal fixes in the workspace,",
+    "and run the most relevant tests to validate the changes.",
+    "",
+    failures,
+    "",
+    "Finish with a concise summary of what you changed and which validation commands you ran.",
+  ].join("\n");
+}
+
 /**
  * Runs the Pi agent with the structured payload object.
+ *
+ * OpenTelemetry is provided by the pi-otel extension. This function does not
+ * instrument the HTTP server or create spans manually.
  */
 export async function runAgent(
   payload: FlakyRemediatorPayload,
@@ -28,13 +68,25 @@ export async function runAgent(
   const cwd = options.cwd || process.env.WORKSPACE_DIR || process.cwd();
   const settingsManager = createAgentSettings({ cwd });
 
+  const resourceLoader = new DefaultResourceLoader({
+    cwd,
+    agentDir: getAgentDir(),
+    settingsManager,
+    noExtensions: true,
+    extensionFactories: [piOtelExtension],
+  });
+  await resourceLoader.reload();
+
   const { session } = await createAgentSession({
     cwd,
     settingsManager,
+    resourceLoader,
     sessionManager: SessionManager.inMemory(cwd),
   });
 
-  session.subscribe((event) => {
+  await session.bindExtensions({});
+
+  const unsubscribe = session.subscribe((event) => {
     if (event.type === "message_update") {
       if (event.assistantMessageEvent.type === "text_delta") {
         process.stdout.write(event.assistantMessageEvent.delta);
@@ -43,9 +95,10 @@ export async function runAgent(
   });
 
   try {
-    await session.prompt("dummy prompt");
+    await session.prompt(buildPrompt(payload));
     console.log();
   } finally {
+    unsubscribe();
     session.dispose();
   }
 }

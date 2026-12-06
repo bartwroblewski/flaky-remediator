@@ -8,7 +8,8 @@ A minimal AI coding agent built with the **Pi SDK** ([@earendil-works/pi-coding-
 - **Google Gemini Only**: Configured specifically for Gemini models (`gemini-3.8-flash` by default, or any other Gemini model).
 - **Coding Tools Out of the Box**: Includes Pi's built-in tools (`read`, `bash`, `edit`, `write`) scoped to the workspace directory.
 - **Docker Compose Setup**: Zero local Node.js setup required; isolated execution environment with git, bash, and standard tools.
-- **HTTP API**: Runs the agent in the background via `POST /runs` and returns immediately.
+- **Express + Zod**: Runs the agent in the background via `POST /runs` and validates payloads with a declarative Zod schema.
+- **OpenTelemetry + Jaeger**: Uses the [`pi-otel`](https://www.npmjs.com/package/pi-otel) extension to trace the agent lifecycle and export spans to Jaeger.
 - **Mounted Workspace**: Any files created or modified by the agent are saved to `./workspace` on the host machine.
 
 ---
@@ -39,11 +40,16 @@ GEMINI_MODEL=gemini-3.8-flash
 
 *(Optional: Set `WORKSPACE_PATH=/path/to/any/project` to point the agent to an existing project on your host.)*
 
-### 2. Start the Container
+### 2. Start the Services
+
+This starts both the agent HTTP server and Jaeger:
 
 ```bash
 docker compose up --build -d
 ```
+
+- Agent API: `http://localhost:3000`
+- Jaeger UI: `http://localhost:16686`
 
 ### 3. Send a Run Request
 
@@ -70,8 +76,21 @@ The server responds immediately while the agent continues in the background:
 HTTP/1.1 202 Accepted
 Content-Type: application/json; charset=utf-8
 
-{"status":"accepted","run_id":"demo-run-1"}
+{
+  "status": "accepted",
+  "run_id": "demo-run-1"
+}
 ```
+
+### 4. Inspect Traces
+
+Open Jaeger and search for the `flaky-remediator` service:
+
+```text
+http://localhost:16686
+```
+
+Each accepted request creates one `pi.interaction` trace once the background agent starts.
 
 ---
 
@@ -109,6 +128,18 @@ Follow server/agent logs:
 docker compose logs -f agent
 ```
 
+Open the Jaeger UI:
+
+```text
+http://localhost:16686
+```
+
+In Jaeger, select the `flaky-remediator` service and search for traces. Only the agent lifecycle is instrumented by `pi-otel`; HTTP API requests are not traced. The main span is `pi.interaction`; child spans include:
+
+- `pi.turn`
+- `pi.llm_request` with token usage, cost, finish reason, model, and GenAI attributes
+- `pi.tool.<name>` for tool calls and responses
+
 The run is accepted before the agent finishes. Background run progress and errors are written to the container logs.
 
 Stop the container:
@@ -127,8 +158,10 @@ npm run build && npm run start:server
 
 The server listens on `PORT` (default `3000`) and exposes:
 
-- `POST /runs` (also `POST /`) — accepts a `FlakyRemediatorPayload`, starts `runAgent` in the background, and immediately returns `202 Accepted`.
+- `POST /runs` (also `POST /`) — accepts a `FlakyRemediatorPayload`, starts `runAgent` in the background, and immediately returns `202 Accepted` with `run_id`.
 - `GET /health` — returns `{ "status": "ok" }`.
+
+Run progress and errors are written to server logs. Use Jaeger for tracing.
 
 Example:
 
@@ -148,10 +181,55 @@ curl -X POST http://localhost:3000/runs \
 Response:
 
 ```json
-{ "status": "accepted", "run_id": "run-123" }
+{
+  "status": "accepted",
+  "run_id": "run-123"
+}
 ```
 
 The request returns before the agent finishes. Background run progress and errors are written to the server's stdout/stderr.
+
+---
+
+## OpenTelemetry and Jaeger
+
+Agent tracing is provided by the `pi-otel` Pi extension. It is loaded programmatically through `DefaultResourceLoader.extensionFactories` in `runAgent()`; there is no custom OpenTelemetry SDK or manual span creation in this project. The HTTP server and API requests are not instrumented.
+
+Docker Compose runs Jaeger as a separate service and configures `pi-otel` with:
+
+```env
+OTEL_SERVICE_NAME=flaky-remediator
+OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+```
+
+Jaeger ports:
+
+- `16686` — web UI
+- `4317` — OTLP gRPC receiver
+- `4318` — OTLP HTTP receiver
+
+Trace structure:
+
+- `pi.interaction` — one root span per prompt
+- `pi.turn` — each agent turn
+- `pi.llm_request` — model requests with GenAI token, cost, model, and finish-reason attributes
+- `pi.tool.<name>` — tool calls and responses
+
+`pi-otel` supports optional metrics and logs. For an OTLP backend that supports them, enable them with:
+
+```env
+PI_OTEL_METRICS=1
+PI_OTEL_LOGS=1
+```
+
+Jaeger only stores traces, so leave these disabled for the default Compose setup.
+
+For local development without Docker, set the exporter endpoint manually:
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 npm run dev:server
+```
 
 ---
 
@@ -196,11 +274,12 @@ You can also run the agent directly on your host machine if you have Node.js 22+
 ```text
 ├── Dockerfile              # Multi-stage Docker build (Node 22 + bash, git, curl)
 ├── docker-compose.yml      # Service configuration and volume mounts
-├── package.json            # Project dependencies (@earendil-works/pi-coding-agent)
+├── package.json            # Project dependencies (Pi SDK + pi-otel + Express + Zod)
 ├── tsconfig.json           # TypeScript configuration (ES2022/NodeNext)
 ├── src/
-│   ├── index.ts            # Pi SDK agent session lifecycle and runAgent()
-│   ├── server.ts           # Minimal Node HTTP endpoint for background agent runs
+│   ├── index.ts            # Pi SDK run lifecycle, pi-otel extension, and prompt
+│   ├── server.ts           # Express HTTP endpoint and background execution
+│   ├── validation.ts       # Declarative Zod request schema and middleware
 │   └── settings.ts         # SettingsManager configuration (Gemini overrides)
 ├── workspace/              # Default host directory mounted to container /workspace
 ├── .env.example            # Environment variables template
