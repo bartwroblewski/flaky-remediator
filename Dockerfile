@@ -33,4 +33,7 @@ COPY --from=builder /app/dist ./dist
 RUN mkdir -p /workspace
 WORKDIR /workspace
 
-ENTRYPOINT ["node", "/app/dist/index.js"]
+ENV PORT=3000
+EXPOSE 3000
+
+ENTRYPOINT ["node", "/app/dist/server.js"]

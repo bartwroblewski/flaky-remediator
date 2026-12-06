@@ -8,7 +8,7 @@ A minimal AI coding agent built with the **Pi SDK** ([@earendil-works/pi-coding-
 - **Google Gemini Only**: Configured specifically for Gemini models (`gemini-3.8-flash` by default, or any other Gemini model).
 - **Coding Tools Out of the Box**: Includes Pi's built-in tools (`read`, `bash`, `edit`, `write`) scoped to the workspace directory.
 - **Docker Compose Setup**: Zero local Node.js setup required; isolated execution environment with git, bash, and standard tools.
-- **Interactive REPL & Single-Shot Modes**: Run an interactive multi-turn session or pass prompts directly as CLI arguments.
+- **HTTP API**: Runs the agent in the background via `POST /runs` and returns immediately.
 - **Mounted Workspace**: Any files created or modified by the agent are saved to `./workspace` on the host machine.
 
 ---
@@ -39,51 +39,119 @@ GEMINI_MODEL=gemini-3.8-flash
 
 *(Optional: Set `WORKSPACE_PATH=/path/to/any/project` to point the agent to an existing project on your host.)*
 
-### 2. Build the Container
+### 2. Start the Container
 
 ```bash
-docker compose build
+docker compose up --build -d
+```
+
+### 3. Send a Run Request
+
+```bash
+curl -i -X POST http://localhost:3000/runs \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "run_id": "demo-run-1",
+    "repository": "acme/repo",
+    "commit": "abc123",
+    "failures": [
+      {
+        "test": "tests/test_foo.py::test_bar",
+        "message": "boom",
+        "traceback": "Traceback (most recent call last): ..."
+      }
+    ]
+  }'
+```
+
+The server responds immediately while the agent continues in the background:
+
+```http
+HTTP/1.1 202 Accepted
+Content-Type: application/json; charset=utf-8
+
+{"status":"accepted","run_id":"demo-run-1"}
 ```
 
 ---
 
-## How to Use the Agent
+## How to Use the HTTP Server
 
-### Mode A: Interactive REPL (Multi-Turn Chat)
+The Docker image starts the HTTP server by default on port `3000`.
 
-Launch an interactive session where you can chat and give the agent multiple tasks in sequence:
+### Run in Docker
 
-```bash
-docker compose run --rm agent
-```
-
-Example session:
-```text
-=== Pi Agent (Gemini) ===
-Model:     google/gemini-3.8-flash
-Workspace: /workspace
-Tools:     read, bash, edit, write
-Type your prompt and press Enter. Type 'exit' or 'quit' to end the session.
-
-pi> List all files in the workspace
-pi> Create a Python script that calculates primes up to 100
-pi> Run the test suite using pytest
-pi> exit
-```
-
-### Mode B: Single Prompt (Non-Interactive)
-
-Pass your prompt directly as arguments to `docker compose run`:
+Start the container:
 
 ```bash
-docker compose run --rm agent "What files are in this workspace?"
+docker compose up --build -d
 ```
+
+Spin up the container, wait for health, and submit a payload in one command:
 
 ```bash
-docker compose run --rm agent "Create a simple Node.js HTTP server in server.js"
+docker compose up --build -d && \
+until curl -sf http://localhost:3000/health >/dev/null; do sleep 1; done && \
+curl -i -X POST http://localhost:3000/runs \
+  -H 'Content-Type: application/json' \
+  -d '{"run_id":"demo-run-1","repository":"acme/repo","commit":"abc123","failures":[{"test":"tests/test_foo.py::test_bar","message":"boom","traceback":"..."}]}'
 ```
 
-The agent will execute the task, use any necessary tools (`read`, `bash`, `edit`, `write`), output the result, and exit.
+Check health:
+
+```bash
+curl http://localhost:3000/health
+```
+
+Follow server/agent logs:
+
+```bash
+docker compose logs -f agent
+```
+
+The run is accepted before the agent finishes. Background run progress and errors are written to the container logs.
+
+Stop the container:
+
+```bash
+docker compose down
+```
+
+### Run Locally (Without Docker)
+
+```bash
+npm run dev:server
+# or after building:
+npm run build && npm run start:server
+```
+
+The server listens on `PORT` (default `3000`) and exposes:
+
+- `POST /runs` (also `POST /`) — accepts a `FlakyRemediatorPayload`, starts `runAgent` in the background, and immediately returns `202 Accepted`.
+- `GET /health` — returns `{ "status": "ok" }`.
+
+Example:
+
+```bash
+curl -X POST http://localhost:3000/runs \
+  -H 'content-type: application/json' \
+  -d '{
+    "run_id": "run-123",
+    "repository": "acme/repo",
+    "commit": "abc123",
+    "failures": [
+      { "test": "tests/test_foo.py::test_bar", "message": "boom", "traceback": "..." }
+    ]
+  }'
+```
+
+Response:
+
+```json
+{ "status": "accepted", "run_id": "run-123" }
+```
+
+The request returns before the agent finishes. Background run progress and errors are written to the server's stdout/stderr.
 
 ---
 
@@ -97,7 +165,7 @@ By default, the `./workspace` directory in this repository is mounted to `/works
 To point the agent to a different directory on your machine without copying files:
 
 ```bash
-WORKSPACE_PATH=/path/to/your/repo docker compose run --rm agent
+WORKSPACE_PATH=/path/to/your/repo docker compose up -d
 ```
 
 ---
@@ -116,11 +184,9 @@ You can also run the agent directly on your host machine if you have Node.js 22+
    npm run build
    ```
 
-3. Run with your API key:
+3. Run the HTTP server with your API key:
    ```bash
-   GEMINI_API_KEY="your-key" npm start
-   # or with a single prompt:
-   GEMINI_API_KEY="your-key" npm start "List all files in current folder"
+   GEMINI_API_KEY="your-key" npm run dev:server
    ```
 
 ---
@@ -133,7 +199,8 @@ You can also run the agent directly on your host machine if you have Node.js 22+
 ├── package.json            # Project dependencies (@earendil-works/pi-coding-agent)
 ├── tsconfig.json           # TypeScript configuration (ES2022/NodeNext)
 ├── src/
-│   ├── index.ts            # Pi SDK agent session lifecycle & REPL prompt loop
+│   ├── index.ts            # Pi SDK agent session lifecycle and runAgent()
+│   ├── server.ts           # Minimal Node HTTP endpoint for background agent runs
 │   └── settings.ts         # SettingsManager configuration (Gemini overrides)
 ├── workspace/              # Default host directory mounted to container /workspace
 ├── .env.example            # Environment variables template

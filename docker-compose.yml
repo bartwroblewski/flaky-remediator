@@ -5,8 +5,12 @@ services:
       - GEMINI_API_KEY=${GEMINI_API_KEY}
       - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.8-flash}
       - WORKSPACE_DIR=/workspace
+      - PORT=3000
+    ports:
+      - "${PORT:-3000}:3000"
     volumes:
       - ${WORKSPACE_PATH:-./workspace}:/workspace
     working_dir: /workspace
     stdin_open: true
     tty: true
+    restart: unless-stopped
