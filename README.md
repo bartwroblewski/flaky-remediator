@@ -5,7 +5,7 @@ A minimal AI coding agent built with the **Pi SDK** ([@earendil-works/pi-coding-
 ## Features
 
 - **Pi SDK Integration**: Uses `createAgentSession` and `ModelRuntime` from `@earendil-works/pi-coding-agent`.
-- **Provider Agnostic**: Any provider API key available in the environment can be used; Pi resolves the provider and model from its normal configuration discovery.
+- **Provider Agnostic**: `API_KEY` and `LLM_MODEL` from `.env` are applied to the selected model provider; stored Pi credentials and settings files are ignored.
 - **Coding Tools Out of the Box**: Includes Pi's built-in tools (`read`, `bash`, `edit`, `write`) scoped to the workspace directory.
 - **Docker Compose Setup**: Zero local Node.js setup required; isolated execution environment with git, bash, and standard tools.
 - **Express + Zod**: Runs the agent in the background via `POST /runs` and validates payloads with a declarative Zod schema.
@@ -31,13 +31,14 @@ Create a `.env` file from the provided example:
 cp .env.example .env
 ```
 
-Edit `.env` and set the API key for your chosen provider:
+Edit `.env` and set the API key and model to use:
 
 ```env
-GEMINI_API_KEY=your_actual_api_key_here
-# or OPENAI_API_KEY=...
-# or ANTHROPIC_API_KEY=...
+API_KEY=your_actual_api_key_here
+LLM_MODEL=provider/model-id
 ```
+
+`.env` is the only source for API keys and model selection. Stored Pi credentials (`auth.json`), `models.json`, and Pi settings files are not used.
 
 *(Optional: Set `WORKSPACE_PATH=/path/to/any/project` to point the agent to an existing project on your host.)*
 
@@ -263,9 +264,9 @@ You can also run the agent directly on your host machine if you have Node.js 22+
    npm run build
    ```
 
-3. Run the HTTP server with your API key:
+3. Run the HTTP server. `.env` is loaded automatically:
    ```bash
-   GEMINI_API_KEY="your-key" npm run dev:server
+   npm run dev:server
    ```
 
 ---

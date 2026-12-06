@@ -5,7 +5,7 @@ import {
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import piOtelExtension from "pi-otel";
-import { createAgentSettings } from "./settings.js";
+import { createAgentEnvironment } from "./settings.js";
 
 export interface FailureItem {
   test: string;
@@ -66,7 +66,7 @@ export async function runAgent(
   options: RunAgentOptions = {}
 ): Promise<void> {
   const cwd = options.cwd || process.env.WORKSPACE_DIR || process.cwd();
-  const settingsManager = createAgentSettings({ cwd });
+  const { settingsManager, modelRuntime, model } = await createAgentEnvironment({ cwd });
 
   const resourceLoader = new DefaultResourceLoader({
     cwd,
@@ -80,11 +80,17 @@ export async function runAgent(
   const { session } = await createAgentSession({
     cwd,
     settingsManager,
+    modelRuntime,
+    model,
     resourceLoader,
     sessionManager: SessionManager.inMemory(cwd),
   });
 
   await session.bindExtensions({});
+
+  if (session.model) {
+    console.log(`[agent] model: ${session.model.provider}/${session.model.id}`);
+  }
 
   const unsubscribe = session.subscribe((event) => {
     if (event.type === "message_update") {
