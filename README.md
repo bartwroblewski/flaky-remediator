@@ -1,11 +1,11 @@
-# Minimal Pi Agent (Pi SDK + Gemini + Docker Compose)
+# Minimal Pi Agent (Pi SDK + Docker Compose)
 
-A minimal AI coding agent built with the **Pi SDK** ([@earendil-works/pi-coding-agent](https://docs.pi.dev/latest/sdk)), powered by **Google Gemini**, running containerized with **Docker Compose**.
+A minimal AI coding agent built with the **Pi SDK** ([@earendil-works/pi-coding-agent](https://docs.pi.dev/latest/sdk)), running containerized with **Docker Compose**.
 
 ## Features
 
 - **Pi SDK Integration**: Uses `createAgentSession` and `ModelRuntime` from `@earendil-works/pi-coding-agent`.
-- **Google Gemini Only**: Configured specifically for Gemini models (`gemini-3.8-flash` by default, or any other Gemini model).
+- **Provider Agnostic**: Any provider API key available in the environment can be used; Pi resolves the provider and model from its normal configuration discovery.
 - **Coding Tools Out of the Box**: Includes Pi's built-in tools (`read`, `bash`, `edit`, `write`) scoped to the workspace directory.
 - **Docker Compose Setup**: Zero local Node.js setup required; isolated execution environment with git, bash, and standard tools.
 - **Express + Zod**: Runs the agent in the background via `POST /runs` and validates payloads with a declarative Zod schema.
@@ -17,7 +17,7 @@ A minimal AI coding agent built with the **Pi SDK** ([@earendil-works/pi-coding-
 ## Prerequisites
 
 - [Docker](https://docs.docker.com/get-docker/) & [Docker Compose](https://docs.docker.com/compose/)
-- A Google Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey)
+- An API key for at least one supported model provider
 
 ---
 
@@ -31,11 +31,12 @@ Create a `.env` file from the provided example:
 cp .env.example .env
 ```
 
-Edit `.env` and set your `GEMINI_API_KEY`:
+Edit `.env` and set the API key for your chosen provider:
 
 ```env
-GEMINI_API_KEY=your_actual_gemini_api_key_here
-GEMINI_MODEL=gemini-3.8-flash
+GEMINI_API_KEY=your_actual_api_key_here
+# or OPENAI_API_KEY=...
+# or ANTHROPIC_API_KEY=...
 ```
 
 *(Optional: Set `WORKSPACE_PATH=/path/to/any/project` to point the agent to an existing project on your host.)*
@@ -280,7 +281,7 @@ You can also run the agent directly on your host machine if you have Node.js 22+
 │   ├── index.ts            # Pi SDK run lifecycle, pi-otel extension, and prompt
 │   ├── server.ts           # Express HTTP endpoint and background execution
 │   ├── validation.ts       # Declarative Zod request schema and middleware
-│   └── settings.ts         # SettingsManager configuration (Gemini overrides)
+│   └── settings.ts         # Standard Pi settings discovery
 ├── workspace/              # Default host directory mounted to container /workspace
 ├── .env.example            # Environment variables template
 └── README.md

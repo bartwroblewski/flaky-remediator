@@ -1,7 +1,7 @@
 {
   "name": "minimal-pi-agent",
   "version": "1.0.0",
-  "description": "Minimal Pi agent with Pi SDK using Gemini and Docker Compose",
+  "description": "Minimal Pi agent with Pi SDK running in Docker Compose",
   "type": "module",
   "main": "dist/index.js",
   "scripts": {

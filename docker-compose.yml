@@ -1,9 +1,10 @@
 services:
   agent:
     build: .
+    env_file:
+      - path: .env
+        required: false
     environment:
-      - GEMINI_API_KEY=${GEMINI_API_KEY}
-      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.8-flash}
       - WORKSPACE_DIR=/workspace
       - PORT=3000
       - OTEL_SERVICE_NAME=flaky-remediator
