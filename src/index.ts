@@ -95,7 +95,8 @@ export async function runAgent(
   });
 
   try {
-    await session.prompt(buildPrompt(payload));
+    // await session.prompt(buildPrompt(payload));
+    await session.prompt('what is a good weather');
     console.log();
   } finally {
     unsubscribe();
