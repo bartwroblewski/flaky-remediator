@@ -6,7 +6,7 @@ A minimal AI coding agent built with the **Pi SDK** ([@earendil-works/pi-coding-
 
 - **Pi SDK Integration**: Uses `createAgentSession` and `ModelRuntime` from `@earendil-works/pi-coding-agent`.
 - **Provider Agnostic**: `API_KEY` and `LLM_MODEL` from `.env` are applied to the selected model provider; stored Pi credentials and settings files are ignored.
-- **Coding Tools Out of the Box**: Includes Pi's built-in tools (`read`, `bash`, `edit`, `write`) scoped to the workspace directory.
+- **No Agent Tools**: All built-in and extension tools are disabled with `noTools: "all"`; the model receives prompts but cannot read files, execute shell commands, or edit the workspace.
 - **Docker Compose Setup**: Zero local Node.js setup required; isolated execution environment with git, bash, and standard tools.
 - **Express + Zod**: Runs the agent in the background via `POST /runs` and validates payloads with a declarative Zod schema.
 - **OpenTelemetry + Jaeger**: Uses the [`pi-otel`](https://www.npmjs.com/package/pi-otel) extension to trace the agent lifecycle and export spans to Jaeger.
@@ -235,18 +235,15 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 npm run dev:server
 
 ---
 
-## Working with Files (Workspace Mount)
+## Agent Tool Access
 
-By default, the `./workspace` directory in this repository is mounted to `/workspace` inside the container:
+All agent tools are disabled:
 
-- Files placed in `./workspace` on your host are immediately visible to the agent.
-- Files edited or created by the agent are immediately written back to `./workspace` on your host.
-
-To point the agent to a different directory on your machine without copying files:
-
-```bash
-WORKSPACE_PATH=/path/to/your/repo docker compose up -d
+```ts
+noTools: "all"
 ```
+
+The agent cannot use `read`, `bash`, `edit`, `write`, or any extension-provided tool. The workspace mount is retained in Docker Compose but is not accessible to the model through Pi tools.
 
 ---
 

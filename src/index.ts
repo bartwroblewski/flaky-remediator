@@ -83,6 +83,7 @@ export async function runAgent(
     modelRuntime,
     model,
     resourceLoader,
+    noTools: "all",
     sessionManager: SessionManager.inMemory(cwd),
   });
 
