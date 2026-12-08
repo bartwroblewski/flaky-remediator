@@ -1,7 +1,7 @@
 {
-  "name": "minimal-pi-agent",
+  "name": "flaky-remediator-agent",
   "version": "1.0.0",
-  "description": "Minimal Pi agent with Pi SDK running in Docker Compose",
+  "description": "Flaky test remediation agent built with Pi SDK and Docker Compose",
   "type": "module",
   "main": "dist/index.js",
   "scripts": {

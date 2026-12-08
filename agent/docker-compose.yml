@@ -7,7 +7,7 @@ services:
     environment:
       - WORKSPACE_DIR=/workspace
       - PORT=3000
-      - OTEL_SERVICE_NAME=flaky-remediator
+      - OTEL_SERVICE_NAME=flaky-remediator-agent
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-http://jaeger:4318}
       - OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
       - PI_OTEL_METRICS=${PI_OTEL_METRICS:-}
