@@ -5,10 +5,33 @@ A lightweight, provider-agnostic flaky test remediator powered by **FastAPI**, *
 ## How It Works
 
 1. **Trigger (`POST /remediate`):** FastAPI authenticates the request, deduplicates active runs, and queues a background task (`202 Accepted`).
-2. **Deterministic Hydration (`pipeline.py`):** Fetches the failed workflow run's commit SHA, branch, and zipped logs from the GitHub API, strips ANSI codes, and extracts the failure trace.
-3. **Credential-Safe Pre-Clone:** Clones the repository on the host into `/tmp/jobs/<id>/repo`, checks out the failing commit, and removes the git remote so `GITHUB_TOKEN` never enters the container.
-4. **Isolated Sandbox Execution:** Launches an ephemeral Docker container (`flaky-sandbox:mvp`) with the workspace mounted at `/workspace` and passes only your configured LLM provider credentials. Pi Agent reproduces, fixes, and verifies the test locally.
+2. **Deterministic Hydration (`app/infrastructure/github.py`):** Fetches the failed workflow run's commit SHA, branch, and zipped logs from the GitHub API, strips ANSI codes, and extracts the failure trace.
+3. **Credential-Safe Pre-Clone (`app/infrastructure/git.py`):** Clones the repository on the host into `/tmp/jobs/<id>/repo`, checks out the failing commit, and removes the git remote so `GITHUB_TOKEN` never enters the container.
+4. **Isolated Sandbox Execution (`app/infrastructure/sandbox.py`):** Launches an ephemeral Docker container (`flaky-sandbox:mvp`) with the workspace mounted at `/workspace` and passes only your configured LLM provider credentials. Pi Agent reproduces, fixes, and verifies the test locally.
 5. **Draft PR Creation:** On the host, if Pi Agent modified any files, the worker commits the patch to a new branch, pushes it, opens a Draft Pull Request on GitHub, and deletes the temporary workspace.
+
+---
+
+## Project Structure
+
+The code is organized around one use case with dependencies injected manually in `bootstrap.py`:
+
+```
+app/
+  application/
+    models.py          # FailureContext
+    ports.py           # Abstract dependencies used by the use case
+    use_cases.py       # RemediateFlakyTest orchestration
+  infrastructure/
+    github.py          # GitHub API, log hydration, Draft PR creation
+    git.py             # Checkout, commit, push
+    sandbox.py         # Docker sandbox execution
+    workspace.py       # Job directory lifecycle
+  presentation/
+    routes.py          # FastAPI routes and bearer auth
+  bootstrap.py         # Composition root / manual dependency injection
+main.py                # app = create_app()
+```
 
 ---
 
@@ -17,7 +40,7 @@ A lightweight, provider-agnostic flaky test remediator powered by **FastAPI**, *
 - **Python 3.12+** (and `uv` or `pip`)
 - **Docker** daemon running locally (the current user must have permission to access `/var/run/docker.sock`)
 - **Git** installed on the host
-- A **GitHub Personal Access Token** (`GITHUB_TOKEN`) with `repo` / `actions:read` / `pull_requests:write` permissions
+- A **GitHub Personal Access Token** (`GITHUB_TOKEN`) with `actions:read`, `contents:write`, and `pull_requests:write` permissions. If `GITHUB_TOKEN` is read-only, set `GIT_PUSH_TOKEN` to a token with `contents:write`; the worker also falls back to an authenticated `gh` CLI token when available.
 - An **LLM API Key** from any provider supported by Pi Agent (e.g., OpenAI, Google Gemini, OpenRouter, Mistral, Groq, etc.)
 
 ---
