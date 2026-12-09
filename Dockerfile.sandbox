@@ -8,7 +8,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     apt-get install -y nodejs && \
     rm -rf /var/lib/apt/lists/*
 
-# Pre-bake Pi Agent globally so sandbox startup takes <1s
-RUN npm install -g @mariozechner/pi-coding-agent
+# Pre-bake Pi Agent globally so sandbox startup takes <1s.
+# Pin the current package (the old @mariozechner name is deprecated and lacks
+# OpenCode session headers, which causes 400s from opencode-go requests).
+RUN npm install -g @earendil-works/pi-coding-agent@1.8.0
 
 WORKDIR /workspace/repo

@@ -1,6 +1,6 @@
 # Flaky Test Remediator (MVP)
 
-A lightweight, provider-agnostic flaky test remediator powered by **FastAPI**, **Docker sandboxes**, and **Pi Agent** (`@mariozechner/pi-coding-agent`).
+A lightweight, provider-agnostic flaky test remediator powered by **FastAPI**, **Docker sandboxes**, and **Pi Agent** (`@earendil-works/pi-coding-agent`).
 
 ## How It Works
 
@@ -88,6 +88,16 @@ export REMEDIATOR_SECRET="my-local-secret"
 export LLM_API_KEY="sk-or-..."
 export LLM_API_KEY_ENV="OPENROUTER_API_KEY"
 export PI_MODEL_ARGS="--provider openrouter --model anthropic/claude-sonnet-4"
+```
+
+Example for **OpenCode Go**:
+
+```bash
+export GITHUB_TOKEN="ghp_..."
+export REMEDIATOR_SECRET="my-local-secret"
+export LLM_API_KEY="sk-..."
+export LLM_API_KEY_ENV="OPENCODE_API_KEY"
+export PI_MODEL_ARGS="--provider opencode-go --model kimi-k3"
 ```
 
 ### 4. Start the FastAPI Server

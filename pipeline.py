@@ -59,35 +59,74 @@ async def hydrate_failure(repo: str, run_id: int, gh_token: str) -> dict:
     return {"commit_sha": commit_sha, "base_branch": base_branch, "prompt": prompt}
 
 
-def _checkout_commit_safely(repo_dir: Path, auth_url: str, commit_sha: str) -> None:
-    """Clone repository and reliably check out any commit SHA (including PRs and older commits)."""
-    subprocess.run(["git", "init", str(repo_dir)], check=True)
-    subprocess.run(["git", "-C", str(repo_dir), "remote", "add", "origin", auth_url], check=True)
-
-    # 1. Fast path: fetch the exact commit SHA directly with depth 1
-    direct_fetch = subprocess.run(
-        ["git", "-C", str(repo_dir), "fetch", "--depth=1", "origin", commit_sha],
+def _git(repo_dir: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", "-C", str(repo_dir), *args],
+        check=check,
         capture_output=True,
         text=True,
     )
-    if direct_fetch.returncode == 0:
-        subprocess.run(["git", "-C", str(repo_dir), "checkout", "FETCH_HEAD"], check=True)
+
+
+def _has_commit_tree(repo_dir: Path, commit_sha: str) -> bool:
+    """Return True only if both the commit object and its root tree are present locally."""
+    return _git(repo_dir, "cat-file", "-e", f"{commit_sha}^{{tree}}", check=False).returncode == 0
+
+
+def _checkout_commit_safely(repo_dir: Path, auth_url: str, commit_sha: str) -> None:
+    """Clone repository and reliably check out any commit SHA (including PRs and older commits)."""
+
+    def init_repo() -> None:
+        if repo_dir.exists():
+            shutil.rmtree(repo_dir)
+        repo_dir.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "init", str(repo_dir)], check=True, capture_output=True, text=True)
+        _git(repo_dir, "remote", "add", "origin", auth_url)
+
+    init_repo()
+
+    # 1. Fast path: fetch the exact commit SHA directly with depth 1.
+    direct_fetch = _git(
+        repo_dir,
+        "fetch",
+        "--depth=1",
+        "--no-tags",
+        "origin",
+        commit_sha,
+        check=False,
+    )
+    if direct_fetch.returncode == 0 and _has_commit_tree(repo_dir, commit_sha):
+        _git(repo_dir, "checkout", "--detach", commit_sha)
         return
 
-    # 2. Fallback: fetch all branches and PR head refs if direct SHA fetch is disabled on remote
-    subprocess.run(
-        [
-            "git",
-            "-C",
-            str(repo_dir),
-            "fetch",
-            "origin",
-            "+refs/heads/*:refs/remotes/origin/*",
-            "+refs/pull/*/head:refs/remotes/origin/pr/*",
-        ],
-        check=True,
+    # 2. Fallback: start clean and fetch all refs (branches, tags, and PR heads).
+    # This handles commits that are not the tip of the default branch, including
+    # commits from fork PRs and commits on branches that have since been rewritten.
+    init_repo()
+    fetch_all = _git(
+        repo_dir,
+        "fetch",
+        "--tags",
+        "origin",
+        "+refs/heads/*:refs/remotes/origin/*",
+        "+refs/pull/*/head:refs/remotes/origin/pr/*",
+        check=False,
     )
-    subprocess.run(["git", "-C", str(repo_dir), "checkout", commit_sha], check=True)
+
+    # 3. Last resort: fetch the commit directly without a shallow boundary.
+    if fetch_all.returncode != 0 or not _has_commit_tree(repo_dir, commit_sha):
+        direct_full_fetch = _git(repo_dir, "fetch", "origin", commit_sha, check=False)
+        if direct_full_fetch.returncode != 0 and not _has_commit_tree(repo_dir, commit_sha):
+            raise RuntimeError(
+                f"Unable to fetch commit {commit_sha} from origin.\n"
+                f"Ref fetch failed: {fetch_all.stderr.strip()}\n"
+                f"Direct fetch failed: {direct_full_fetch.stderr.strip()}"
+            )
+
+    if not _has_commit_tree(repo_dir, commit_sha):
+        raise RuntimeError(f"Commit {commit_sha} was fetched but its tree is missing or incomplete.")
+
+    _git(repo_dir, "checkout", "--detach", commit_sha)
 
 
 def _run_sandbox_sync(
