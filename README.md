@@ -25,7 +25,7 @@ app/
   infrastructure/
     github.py          # GitHub API, log hydration, change request creation
     git_client.py      # CLI git checkout, commit, push
-    sandbox.py         # Docker sandbox execution
+    sandbox.py         # PiDockerSandbox execution
     workspace.py       # Job directory lifecycle
   presentation/
     routes.py          # FastAPI routes and bearer auth

@@ -5,7 +5,7 @@ from app.application.use_cases import RemediateFlakyTest
 from app.config import Settings
 from app.infrastructure.git_client import CliGitClient
 from app.infrastructure.github import GitHubClient
-from app.infrastructure.sandbox import DockerSandbox
+from app.infrastructure.sandbox import PiDockerSandbox
 from app.infrastructure.workspace import LocalWorkspaceFactory
 from app.presentation.routes import create_router
 
@@ -20,7 +20,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         github_token=settings.github_token,
         push_token=settings.git_push_token,
     )
-    sandbox = DockerSandbox(
+    sandbox = PiDockerSandbox(
         client=docker.from_env(),
         image=settings.sandbox_image,
         timeout_seconds=settings.sandbox_timeout_seconds,

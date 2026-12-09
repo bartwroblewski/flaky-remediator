@@ -5,7 +5,7 @@ from pathlib import Path
 import docker
 
 
-class DockerSandbox:
+class PiDockerSandbox:
     def __init__(
         self,
         client: docker.DockerClient,
