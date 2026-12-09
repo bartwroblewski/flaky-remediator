@@ -6,7 +6,7 @@ A lightweight, provider-agnostic flaky test remediator powered by **FastAPI**, *
 
 1. **Trigger (`POST /remediate`):** FastAPI authenticates the request, deduplicates active runs, and queues a background task (`202 Accepted`).
 2. **Deterministic Hydration (`app/infrastructure/github.py`):** Fetches the failed workflow run's commit SHA, branch, and zipped logs from the GitHub API, strips ANSI codes, and extracts the failure trace.
-3. **Credential-Safe Pre-Clone (`app/infrastructure/git.py`):** Clones the repository on the host into `/tmp/jobs/<id>/repo`, checks out the failing commit, and removes the git remote so `GITHUB_TOKEN` never enters the container.
+3. **Credential-Safe Pre-Clone (`app/infrastructure/git_client.py`):** Clones the repository on the host into `/tmp/jobs/<id>/repo`, checks out the failing commit, and removes the git remote so `GITHUB_TOKEN` never enters the container.
 4. **Isolated Sandbox Execution (`app/infrastructure/sandbox.py`):** Launches an ephemeral Docker container (`flaky-sandbox:mvp`) with the workspace mounted at `/workspace` and passes only your configured LLM provider credentials. Pi Agent reproduces, fixes, and verifies the test locally.
 5. **Draft PR Creation:** On the host, if Pi Agent modified any files, the worker commits the patch to a new branch, pushes it, opens a Draft Pull Request on GitHub, and deletes the temporary workspace.
 
@@ -23,8 +23,8 @@ app/
     ports.py           # Abstract dependencies used by the use case
     use_cases.py       # RemediateFlakyTest orchestration
   infrastructure/
-    github.py          # GitHub API, log hydration, Draft PR creation
-    git.py             # Checkout, commit, push
+    github.py          # GitHub API, log hydration, change request creation
+    git_client.py      # CLI git checkout, commit, push
     sandbox.py         # Docker sandbox execution
     workspace.py       # Job directory lifecycle
   presentation/

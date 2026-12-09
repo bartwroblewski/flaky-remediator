@@ -1,8 +1,8 @@
 import logging
 
 from app.application.ports import (
+    ChangeRequestPublisher,
     FailureSource,
-    PullRequestPublisher,
     WorkspaceFactory,
 )
 
@@ -13,11 +13,11 @@ class RemediateFlakyTest:
     def __init__(
         self,
         failure_source: FailureSource,
-        pull_requests: PullRequestPublisher,
+        change_requests: ChangeRequestPublisher,
         workspaces: WorkspaceFactory,
     ) -> None:
         self._failure_source = failure_source
-        self._pull_requests = pull_requests
+        self._change_requests = change_requests
         self._workspaces = workspaces
         self._active_runs: set[tuple[str, int]] = set()
 
@@ -49,16 +49,16 @@ class RemediateFlakyTest:
                 logger.info("Agent made no edits for %s run #%s", repo, run_id)
                 return None
 
-            branch, push_token = await workspace.publish_changes(run_id)
-            pr_url = await self._pull_requests.create_draft_pr(
+            branch, credential = await workspace.publish_changes(run_id)
+            change_url = await self._change_requests.publish_change_request(
                 repo,
                 context.base_branch,
                 branch,
                 run_id,
-                push_token,
+                credential,
             )
-            logger.info("Opened Draft PR: %s", pr_url)
-            return pr_url
+            logger.info("Opened change request: %s", change_url)
+            return change_url
 
         except Exception as exc:
             logger.error("Remediation failed for %s run #%s: %s", repo, run_id, exc)

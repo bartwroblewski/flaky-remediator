@@ -3,7 +3,7 @@ from fastapi import FastAPI
 
 from app.application.use_cases import RemediateFlakyTest
 from app.config import Settings
-from app.infrastructure.git import GitRepository
+from app.infrastructure.git_client import CliGitClient
 from app.infrastructure.github import GitHubClient
 from app.infrastructure.sandbox import DockerSandbox
 from app.infrastructure.workspace import LocalWorkspaceFactory
@@ -16,7 +16,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings.validate()
 
     github = GitHubClient(token=settings.github_token)
-    git = GitRepository(
+    git = CliGitClient(
         github_token=settings.github_token,
         push_token=settings.git_push_token,
     )
@@ -35,7 +35,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     use_case = RemediateFlakyTest(
         failure_source=github,
-        pull_requests=github,
+        change_requests=github,
         workspaces=workspaces,
     )
 

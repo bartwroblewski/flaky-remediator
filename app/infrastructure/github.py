@@ -58,16 +58,16 @@ class GitHubClient:
             prompt=prompt,
         )
 
-    async def create_draft_pr(
+    async def publish_change_request(
         self,
         repo: str,
         base_branch: str,
         branch_name: str,
         run_id: int,
-        token: str,
+        credential: str,
     ) -> str:
         headers = {
-            "Authorization": f"Bearer {token}",
+            "Authorization": f"Bearer {credential}",
             "Accept": "application/vnd.github+json",
         }
         payload = {

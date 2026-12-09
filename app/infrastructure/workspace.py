@@ -2,9 +2,25 @@ import asyncio
 import shutil
 import uuid
 from pathlib import Path
+from typing import Protocol
 
-from app.infrastructure.git import GitRepository
-from app.infrastructure.sandbox import DockerSandbox
+
+class GitClient(Protocol):
+    def prepare(self, checkout_dir: Path, repo: str, commit_sha: str) -> None: ...
+
+    def has_changes(self, checkout_dir: Path) -> bool: ...
+
+    def commit_and_push(
+        self,
+        checkout_dir: Path,
+        repo: str,
+        branch: str,
+        run_id: int,
+    ) -> str: ...
+
+
+class AgentSandbox(Protocol):
+    async def run(self, workspace_dir: Path, prompt: str) -> None: ...
 
 
 class LocalJobWorkspace:
@@ -13,8 +29,8 @@ class LocalJobWorkspace:
         job_id: str,
         job_dir: Path,
         repo: str,
-        git: GitRepository,
-        sandbox: DockerSandbox,
+        git: GitClient,
+        sandbox: AgentSandbox,
     ) -> None:
         self._job_id = job_id
         self._job_dir = job_dir
@@ -39,14 +55,14 @@ class LocalJobWorkspace:
 
     async def publish_changes(self, run_id: int) -> tuple[str, str]:
         branch = f"fix/flaky-run-{run_id}-{self._job_id}"
-        token = await asyncio.to_thread(
+        credential = await asyncio.to_thread(
             self._git.commit_and_push,
             self._repo_dir,
             self._repo,
             branch,
             run_id,
         )
-        return branch, token
+        return branch, credential
 
     async def cleanup(self) -> None:
         await asyncio.to_thread(shutil.rmtree, self._job_dir, ignore_errors=True)
@@ -56,8 +72,8 @@ class LocalWorkspaceFactory:
     def __init__(
         self,
         job_root: Path,
-        git: GitRepository,
-        sandbox: DockerSandbox,
+        git: GitClient,
+        sandbox: AgentSandbox,
     ) -> None:
         self._job_root = job_root
         self._git = git

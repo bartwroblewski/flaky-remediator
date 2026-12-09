@@ -7,14 +7,14 @@ class FailureSource(Protocol):
     async def hydrate(self, repo: str, run_id: int) -> FailureContext: ...
 
 
-class PullRequestPublisher(Protocol):
-    async def create_draft_pr(
+class ChangeRequestPublisher(Protocol):
+    async def publish_change_request(
         self,
         repo: str,
         base_branch: str,
         branch_name: str,
         run_id: int,
-        token: str,
+        credential: str,
     ) -> str: ...
 
 
@@ -26,7 +26,7 @@ class JobWorkspace(Protocol):
     async def has_changes(self) -> bool: ...
 
     async def publish_changes(self, run_id: int) -> tuple[str, str]:
-        """Commit, push a generated branch, and return (branch_name, push_token)."""
+        """Commit, push a generated branch, and return (branch_name, credential)."""
 
     async def cleanup(self) -> None: ...
 

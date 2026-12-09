@@ -3,7 +3,7 @@ import subprocess
 from pathlib import Path
 
 
-class GitRepository:
+class CliGitClient:
     def __init__(self, github_token: str, push_token: str | None = None) -> None:
         self.github_token = github_token
         self.push_token = push_token
