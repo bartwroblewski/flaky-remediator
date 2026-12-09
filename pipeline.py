@@ -59,6 +59,37 @@ async def hydrate_failure(repo: str, run_id: int, gh_token: str) -> dict:
     return {"commit_sha": commit_sha, "base_branch": base_branch, "prompt": prompt}
 
 
+def _checkout_commit_safely(repo_dir: Path, auth_url: str, commit_sha: str) -> None:
+    """Clone repository and reliably check out any commit SHA (including PRs and older commits)."""
+    subprocess.run(["git", "init", str(repo_dir)], check=True)
+    subprocess.run(["git", "-C", str(repo_dir), "remote", "add", "origin", auth_url], check=True)
+
+    # 1. Fast path: fetch the exact commit SHA directly with depth 1
+    direct_fetch = subprocess.run(
+        ["git", "-C", str(repo_dir), "fetch", "--depth=1", "origin", commit_sha],
+        capture_output=True,
+        text=True,
+    )
+    if direct_fetch.returncode == 0:
+        subprocess.run(["git", "-C", str(repo_dir), "checkout", "FETCH_HEAD"], check=True)
+        return
+
+    # 2. Fallback: fetch all branches and PR head refs if direct SHA fetch is disabled on remote
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo_dir),
+            "fetch",
+            "origin",
+            "+refs/heads/*:refs/remotes/origin/*",
+            "+refs/pull/*/head:refs/remotes/origin/pr/*",
+        ],
+        check=True,
+    )
+    subprocess.run(["git", "-C", str(repo_dir), "checkout", commit_sha], check=True)
+
+
 def _run_sandbox_sync(
     job_dir: Path,
     prompt: str,
@@ -127,10 +158,9 @@ async def run_remediation_pipeline(
         ctx = await hydrate_failure(repo, run_id, gh_token)
 
         # 2. Pre-clone on host & remove origin so GitHub token never enters sandbox
-        job_dir.mkdir(parents=True, exist_ok=True)
+        repo_dir.mkdir(parents=True, exist_ok=True)
         auth_url = f"https://x-access-token:{gh_token}@github.com/{repo}.git"
-        subprocess.run(["git", "clone", "--depth=30", auth_url, str(repo_dir)], check=True)
-        subprocess.run(["git", "-C", str(repo_dir), "checkout", ctx["commit_sha"]], check=True)
+        _checkout_commit_safely(repo_dir, auth_url, ctx["commit_sha"])
         subprocess.run(["git", "-C", str(repo_dir), "remote", "remove", "origin"], check=True)
 
         # 3. Run Pi Agent in Sandbox (bounded by semaphore)
