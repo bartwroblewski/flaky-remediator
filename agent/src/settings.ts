@@ -48,7 +48,7 @@ function resolveModelFromEnv(modelRuntime: ModelRuntime) {
 }
 
 export async function createAgentEnvironment(options: AgentSettingsOptions = {}) {
-  const cwd = options.cwd || process.env.WORKSPACE_DIR || process.cwd();
+  const cwd = options.cwd || process.cwd();
   const apiKey = process.env.API_KEY?.trim();
 
   const settingsManager = SettingsManager.inMemory();

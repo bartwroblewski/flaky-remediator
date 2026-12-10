@@ -1,0 +1,20 @@
+{
+  "name": "minimal-pi-agent",
+  "version": "1.0.0",
+  "description": "Minimal Pi SDK agent",
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node --env-file-if-exists=.env dist/index.js",
+    "dev": "tsx --env-file-if-exists=.env src/index.ts"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "^1.7.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.1",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}
