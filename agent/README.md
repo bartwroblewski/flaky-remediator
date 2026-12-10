@@ -20,6 +20,8 @@ Set `API_KEY` and `LLM_MODEL` in `.env`.
 
 ## Run In Docker
 
+Run these commands from the `agent/` directory.
+
 Build the image:
 
 ```bash
