@@ -1,6 +1,6 @@
-# Minimal Pi Agent
+# Flaky Remediator Agent
 
-A minimal AI coding agent built with the [Pi SDK](https://docs.pi.dev/latest/sdk) (`@earendil-works/pi-coding-agent`).
+A flaky-test remediation agent built with the [Pi SDK](https://docs.pi.dev/latest/sdk) (`@earendil-works/pi-coding-agent`).
 
 ## Features
 
@@ -25,7 +25,7 @@ Run these commands from the `agent/` directory.
 Build the image:
 
 ```bash
-docker build -t minimal-pi-agent .
+docker build -t flaky-remediator-agent .
 ```
 
 Run the agent with a prompt:
@@ -33,7 +33,7 @@ Run the agent with a prompt:
 ```bash
 docker run --rm \
   --env-file .env \
-  minimal-pi-agent "Explain this repository."
+  flaky-remediator-agent "Explain this repository."
 ```
 
 To run the agent against a project, mount it at `/project`:
@@ -42,7 +42,7 @@ To run the agent against a project, mount it at `/project`:
 docker run --rm \
   --env-file .env \
   -v "/path/to/your/project:/project" \
-  minimal-pi-agent "Explain this repository."
+  flaky-remediator-agent "Explain this repository."
 ```
 
 The container starts in `/project`.

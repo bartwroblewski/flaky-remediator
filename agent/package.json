@@ -1,7 +1,7 @@
 {
-  "name": "minimal-pi-agent",
+  "name": "flaky-remediator-agent",
   "version": "1.0.0",
-  "description": "Minimal Pi SDK agent",
+  "description": "Pi SDK agent for flaky test remediation",
   "type": "module",
   "main": "dist/index.js",
   "scripts": {
