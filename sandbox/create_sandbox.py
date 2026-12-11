@@ -16,7 +16,7 @@ sb = modal.Sandbox.create(app=app, image=image, secrets=[secret])
 # p = sb.exec("python", "-c", "print('hello')", timeout=3)
 # print(p.stdout.read())
 
-p = sb.exec("bash", "-c", "for i in {1..10}; do date +%T; sleep 0.5; done", timeout=5)
+p = sb.exec("node", "/app/dist/index.js", "how are you", timeout=120)
 for line in p.stdout:
     # Avoid double newlines by using end="".
     print(line, end="")
