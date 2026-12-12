@@ -2,9 +2,9 @@
 set -euo pipefail
 
 REGISTRY="${REGISTRY:-ghcr.io}"
-SOURCE_IMAGE="${SOURCE_IMAGE:-flaky-remediator-agent}"
-IMAGE_NAME="${IMAGE_NAME:-flaky-remediator-agent}"
-TAG="${1:-${IMAGE_TAG:-latest}}"
+SOURCE_IMAGE="${SOURCE_IMAGE:-flaky-bench-with-agent:v1}"
+IMAGE_NAME="${IMAGE_NAME:-flaky-bench-with-agent}"
+TAG="${1:-${IMAGE_TAG:-v1}}"
 
 if ! command -v docker >/dev/null 2>&1; then
   echo "docker is required." >&2
