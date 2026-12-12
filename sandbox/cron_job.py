@@ -107,4 +107,13 @@ if __name__ == "__main__":
 #   ghcr.io/bartwroblewski/flaky-remediator-agent:latest \
 #   flaky-bench-with-agent:v1 
 
-# docker run --rm -it flaky-bench-with-agent:v1
+#  Correct invocation:                                                                                                                                                                          
+                                                                                                                                                                                              
+# docker run --rm -it --env-file agent/.env flaky-bench-with-agent:v1 "Run the test suite, identify the flaky test, and fix it."                                                                                                                                                                               
+                                                                                                                                                                                              
+#  Notes:                                                                                                                                                                                       
+#  - The prompt must be an argument (or PROMPT env var); without it you always get the usage line.                                                                                              
+#  - LLM_MODEL was baked into the image at build time by build_sandbox_image.py, but API_KEY was not (the agent reads credentials only from env), so you must pass -e API_KEY=... or --env-file 
+#    agent/.env.                                                                                                                                                                                
+#  - -it only matters if you want a TTY; the agent just runs the prompt non-interactively, so -i alone (or nothing) is fine.                                                                    
+#  - If you want to keep a copy of the output, drop --rm or redirect: docker run ... "prompt" 2>&1 | tee run.log.    
