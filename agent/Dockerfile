@@ -28,6 +28,3 @@ COPY package*.json ./
 RUN npm ci --omit=dev
 
 COPY --from=builder /opt/agent/dist ./dist
-
-# Do NOT switch WORKDIR to /project here—let docker inspect discover /opt/agent
-ENTRYPOINT ["node", "/opt/agent/dist/index.js"]
