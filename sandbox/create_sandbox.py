@@ -1,5 +1,6 @@
 
 import os
+import sys
 
 from dotenv import load_dotenv
 import modal
@@ -16,9 +17,20 @@ sb = modal.Sandbox.create(app=app, image=image, secrets=[secret])
 # p = sb.exec("python", "-c", "print('hello')", timeout=3)
 # print(p.stdout.read())
 
-p = sb.exec("node", "/app/dist/index.js", "how are you", timeout=120)
-for line in p.stdout:
-    # Avoid double newlines by using end="".
-    print(line, end="")
-
-sb.terminate()
+p = sb.exec(
+    "node",
+    "/opt/agent/dist/index.js",
+    # "how are you?",
+    "check if any tests are flaky in /app",
+    timeout=120,
+    # stderr=modal.stream_type.STDOUT,
+)
+try:
+    for line in p.stdout:
+        # Avoid double newlines by using end="".
+        print(line, end="")
+    p.wait()
+    if p.returncode != 0:
+        print(f"[sandbox] command exited with code {p.returncode}", file=sys.stderr)
+finally:
+    sb.terminate()
