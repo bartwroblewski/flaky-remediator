@@ -39,8 +39,8 @@ try:
             f"git clone --depth 1 {AGENT_REPO_URL} {AGENT_REPO_DIR}; "
             f"cp -a {AGENT_REPO_DIR}/agent/. /opt/agent/; "
             "cd /opt/agent; "
-            "npm install --no-audit --no-fund; "
-            "npm run build"
+            # "npm install --no-audit --no-fund; "
+            # "npm run build"
         ),
         timeout=600,
         stderr=modal.stream_type.StreamType.STDOUT,
