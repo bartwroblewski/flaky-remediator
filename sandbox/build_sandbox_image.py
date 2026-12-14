@@ -8,7 +8,7 @@ import consts
 load_dotenv()
 
 app = modal.App.lookup(consts.FLAKY_REMEDIATOR_APP_NAME, create_if_missing=True)
-BASE_IMAGE = 'ghcr.io/bartwroblewski/flaky-bench-with-agent:v2'
+BASE_IMAGE = 'ghcr.io/bartwroblewski/flaky-bench:latest' # this should be a "clone repo-build image-push image to registry" step instead
 AGENT_REPO_URL = 'https://github.com/bartwroblewski/flaky-remediator.git'
 
 image = (

@@ -13,9 +13,6 @@ export interface RunAgentOptions {
 
 /**
  * Run a single prompt through the Pi agent.
- *
- * The agent has no tools enabled and no extensions loaded. Pi SDK details stay
- * contained in this file; credentials and model selection come from settings.ts.
  */
 export async function runAgent(
   prompt: string,
@@ -43,7 +40,7 @@ export async function runAgent(
     modelRuntime,
     model,
     resourceLoader,
-    noTools: "all",
+    // noTools: "all",
     sessionManager: SessionManager.inMemory(cwd),
   });
 
