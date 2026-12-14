@@ -1,6 +1,0 @@
-apt update && apt-get install -y git
-git clone https://github.com/bartwroblewski/flaky-remediator.git /tmp/repo (assumes repo is public)
-cp -a /tmp/repo/agent /opt/
-cd /opt/agent
-bash install.sh
-
