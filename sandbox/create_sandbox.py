@@ -21,7 +21,7 @@ p = sb.exec(
     "node",
     "/opt/agent/dist/index.js",
     # "how are you?",
-    "check if any tests are flaky in /app",
+    "do you have tools",
     timeout=120,
     # stderr=modal.stream_type.STDOUT,
 )
