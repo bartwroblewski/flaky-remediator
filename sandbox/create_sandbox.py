@@ -21,7 +21,7 @@ sb = modal.Sandbox.create(app=app, image=image, secrets=[secret])
 def print_process_output(process: modal.container_process.ContainerProcess) -> None:
     for line in process.stdout:
         # Avoid double newlines when streaming output.
-        print(line, end="")
+        print(line, end="", flush=True)
     process.wait()
     if process.returncode != 0:
         raise RuntimeError(f"[sandbox] command exited with code {process.returncode}")
@@ -39,8 +39,8 @@ try:
             f"git clone --depth 1 {AGENT_REPO_URL} {AGENT_REPO_DIR}; "
             f"cp -a {AGENT_REPO_DIR}/agent/. /opt/agent/; "
             "cd /opt/agent; "
-            # "npm install --no-audit --no-fund; "
-            # "npm run build"
+            "npm install --no-audit --no-fund; "
+            "npm run build"
         ),
         timeout=600,
         stderr=modal.stream_type.StreamType.STDOUT,
