@@ -64,25 +64,51 @@ export async function runAgent(
     atLineStart = text.endsWith("\n");
   };
 
-  const truncate = (value: string, maxLength = 2000) => {
+  const truncate = (value: string, maxLength = 300) => {
     if (value.length <= maxLength) return value;
-    return `${value.slice(0, maxLength)}\n... [truncated ${value.length - maxLength} chars]`;
+    return `${value.slice(0, maxLength)}...`;
   };
 
   const formatArgs = (args: unknown) => {
-    if (args && typeof args === "object" && "command" in args) {
-      const command = (args as { command?: unknown }).command;
-      if (typeof command === "string") return command;
+    if (!args || typeof args !== "object") return "";
+
+    const values = args as Record<string, unknown>;
+    if (typeof values.command === "string") {
+      return truncate(values.command, 300);
     }
-    try {
-      return truncate(JSON.stringify(args) ?? String(args), 1000);
-    } catch {
-      return truncate(String(args), 1000);
+
+    // Avoid dumping full file contents from read/write/edit tool args.
+    const skippedKeys = new Set([
+      "content",
+      "newText",
+      "oldText",
+      "old_string",
+      "new_string",
+      "text",
+      "patch",
+      "source",
+    ]);
+    const summary: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(values)) {
+      if (skippedKeys.has(key)) continue;
+      if (typeof value === "string") {
+        summary[key] = truncate(value, 120);
+      } else if (typeof value === "number" || typeof value === "boolean") {
+        summary[key] = value;
+      }
     }
+
+    const entries = Object.entries(summary);
+    if (entries.length === 0) return "";
+    return entries
+      .map(([key, value]) =>
+        entries.length === 1 ? String(value) : `${key}=${String(value)}`
+      )
+      .join(" ");
   };
 
   const formatResult = (result: unknown) => {
-    if (typeof result === "string") return truncate(result);
+    if (typeof result === "string") return truncate(result, 500);
     if (
       result &&
       typeof result === "object" &&
@@ -93,12 +119,12 @@ export async function runAgent(
         .filter((part) => part?.type === "text" && typeof part.text === "string")
         .map((part) => part.text)
         .join("\n");
-      if (text) return truncate(text);
+      if (text) return truncate(text, 500);
     }
     try {
-      return truncate(JSON.stringify(result) ?? String(result));
+      return truncate(JSON.stringify(result) ?? String(result), 500);
     } catch {
-      return truncate(String(result));
+      return truncate(String(result), 500);
     }
   };
 
@@ -117,9 +143,11 @@ export async function runAgent(
         const duration =
           event.durationMs !== undefined ? ` (${event.durationMs}ms)` : "";
         printLine(`[tool] ${event.toolName} ${status}${duration}`);
-        const result = formatResult(event.result);
-        if (result) {
-          printLine(result.split("\n").map((line) => `  ${line}`).join("\n"));
+        if (event.isError) {
+          const result = formatResult(event.result);
+          if (result) {
+            printLine(`  ${result.replace(/\n/g, "\n  ")}`);
+          }
         }
         break;
       }
