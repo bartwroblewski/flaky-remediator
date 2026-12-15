@@ -51,7 +51,7 @@ try:
         "node",
         "/opt/agent/dist/index.js",
         # "how are you?",
-        "are any tests in /app flaky?",
+        "fix job id 140171144437",
         timeout=120,
         # stderr=modal.stream_type.STDOUT,
     )

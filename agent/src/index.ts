@@ -48,11 +48,99 @@ export async function runAgent(
     console.log(`[agent] model: ${session.model.provider}/${session.model.id}`);
   }
 
+  let atLineStart = true;
+
+  const printLine = (line: string) => {
+    if (!atLineStart) {
+      process.stdout.write("\n");
+    }
+    process.stdout.write(`${line}\n`);
+    atLineStart = true;
+  };
+
+  const writeText = (text: string) => {
+    if (!text) return;
+    process.stdout.write(text);
+    atLineStart = text.endsWith("\n");
+  };
+
+  const truncate = (value: string, maxLength = 2000) => {
+    if (value.length <= maxLength) return value;
+    return `${value.slice(0, maxLength)}\n... [truncated ${value.length - maxLength} chars]`;
+  };
+
+  const formatArgs = (args: unknown) => {
+    if (args && typeof args === "object" && "command" in args) {
+      const command = (args as { command?: unknown }).command;
+      if (typeof command === "string") return command;
+    }
+    try {
+      return truncate(JSON.stringify(args) ?? String(args), 1000);
+    } catch {
+      return truncate(String(args), 1000);
+    }
+  };
+
+  const formatResult = (result: unknown) => {
+    if (typeof result === "string") return truncate(result);
+    if (
+      result &&
+      typeof result === "object" &&
+      "content" in result &&
+      Array.isArray((result as { content?: unknown }).content)
+    ) {
+      const text = (result as { content: Array<{ type?: string; text?: string }> }).content
+        .filter((part) => part?.type === "text" && typeof part.text === "string")
+        .map((part) => part.text)
+        .join("\n");
+      if (text) return truncate(text);
+    }
+    try {
+      return truncate(JSON.stringify(result) ?? String(result));
+    } catch {
+      return truncate(String(result));
+    }
+  };
+
   const unsubscribe = session.subscribe((event) => {
-    if (event.type === "message_update") {
-      if (event.assistantMessageEvent.type === "text_delta") {
-        process.stdout.write(event.assistantMessageEvent.delta);
+    switch (event.type) {
+      case "message_update":
+        if (event.assistantMessageEvent.type === "text_delta") {
+          writeText(event.assistantMessageEvent.delta);
+        }
+        break;
+      case "tool_execution_start":
+        printLine(`[tool] ${event.toolName}: ${formatArgs(event.args)}`);
+        break;
+      case "tool_execution_end": {
+        const status = event.isError ? "failed" : "done";
+        const duration =
+          event.durationMs !== undefined ? ` (${event.durationMs}ms)` : "";
+        printLine(`[tool] ${event.toolName} ${status}${duration}`);
+        const result = formatResult(event.result);
+        if (result) {
+          printLine(result.split("\n").map((line) => `  ${line}`).join("\n"));
+        }
+        break;
       }
+      case "auto_retry_start":
+        printLine(
+          `[agent] retry ${event.attempt}/${event.maxAttempts} in ${event.delayMs}ms: ${event.errorMessage}`
+        );
+        break;
+      case "auto_retry_end":
+        if (!event.success) {
+          printLine(`[agent] retry failed: ${event.finalError ?? "unknown error"}`);
+        }
+        break;
+      case "compaction_start":
+        printLine(`[agent] compacting context (${event.reason})`);
+        break;
+      case "compaction_end":
+        printLine(
+          `[agent] compaction ${event.aborted ? "aborted" : "complete"}`
+        );
+        break;
     }
   });
 
