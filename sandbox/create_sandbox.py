@@ -51,8 +51,8 @@ try:
         "node",
         "/opt/agent/dist/index.js",
         # "how are you?",
-        "fix job id 140171144437",
-        timeout=120,
+        "fix job id 140171144437 and publish a PR. As a side quest, analyze your pi session (the work you are doing (tools etc)) and tell me how we can optimize your work to reduce token usage, make you faster, more deterministic etc. E.g. what specific tools, prompts, workdirs etc. would be useful for you. I want you to be an agent specializing in flaky test remediation",
+        timeout=240,
         # stderr=modal.stream_type.STDOUT,
     )
     print_process_output(p)
