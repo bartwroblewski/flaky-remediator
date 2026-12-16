@@ -22,10 +22,16 @@ export interface RunAgentOptions {
 const FLAKY_JOB_INFO_SCRIPT_PATH = fileURLToPath(
   new URL("../scripts/fetch_flaky_job_info.py", import.meta.url)
 );
+const FLAKY_PREPARE_REPO_SCRIPT_PATH = fileURLToPath(
+  new URL("../scripts/prepare_target_repo.py", import.meta.url)
+);
+const FLAKY_REPRODUCE_SCRIPT_PATH = fileURLToPath(
+  new URL("../scripts/reproduce_flaky_test.py", import.meta.url)
+);
 
 const FLAKY_REMEDIATOR_SYSTEM_PROMPT = `You are flaky-remediator, an autonomous specialist agent for diagnosing and fixing flaky tests.
 
-You work inside the target repository in the current working directory. Use the preloaded GitHub job context to understand the failed job, reproduce the failure deterministically, identify the minimal root cause, apply a focused fix, and verify it. Prefer test isolation and minimal diffs over broad refactors. Do not invent job metadata; rely on the provided context and the repository itself.`;
+You work inside the target repository in the current working directory. Use the preloaded GitHub job context and baseline reproduction result to understand the failed job, identify the minimal root cause, apply a focused fix, and verify it. Prefer test isolation and minimal diffs over broad refactors. Do not invent job metadata; rely on the provided context and the repository itself.`;
 
 const FLAKY_REMEDIATOR_TASK_PROMPT =
   "Investigate and fix the flaky test failure described in the preloaded GitHub job context.";
@@ -88,12 +94,103 @@ function createFlakyJobBootstrapExtension(payload: AgentPayload) {
       if (!context) return;
 
       console.log("[flaky-job-info] context ready");
+
+      console.log("[flaky-prepare] checking out failing commit...");
+      const prepareResult = spawnSync(
+        "python3",
+        [FLAKY_PREPARE_REPO_SCRIPT_PATH],
+        {
+          cwd: process.cwd(),
+          env: process.env,
+          input: context,
+          encoding: "utf8",
+          timeout: 180_000,
+          maxBuffer: 10 * 1024 * 1024,
+        }
+      );
+
+      let workspaceContext: string;
+      let workspaceReady = false;
+      if (prepareResult.error) {
+        console.warn(`[flaky-prepare] failed: ${prepareResult.error.message}`);
+        workspaceContext = JSON.stringify({
+          checked_out: false,
+          error: prepareResult.error.message,
+        });
+      } else if (prepareResult.status !== 0) {
+        const detail = (
+          prepareResult.stderr ||
+          prepareResult.stdout ||
+          "unknown error"
+        ).trim();
+        console.warn(`[flaky-prepare] failed: ${detail}`);
+        workspaceContext = JSON.stringify({
+          checked_out: false,
+          error: detail,
+        });
+      } else {
+        workspaceContext = prepareResult.stdout.trim();
+        workspaceReady = true;
+        console.log("[flaky-prepare] workspace ready");
+      }
+
+      let reproductionContext: string;
+      if (!workspaceReady) {
+        console.warn("[flaky-reproduce] skipped: workspace checkout failed");
+        reproductionContext = JSON.stringify({
+          reproduced: false,
+          error: "skipped: workspace checkout failed",
+        });
+      } else {
+        console.log("[flaky-reproduce] running baseline reproduction...");
+        const reproduceResult = spawnSync(
+          "python3",
+          [FLAKY_REPRODUCE_SCRIPT_PATH],
+          {
+            cwd: process.cwd(),
+            env: process.env,
+            input: context,
+            encoding: "utf8",
+            timeout: 180_000,
+            maxBuffer: 10 * 1024 * 1024,
+          }
+        );
+
+        if (reproduceResult.error) {
+          console.warn(
+            `[flaky-reproduce] failed: ${reproduceResult.error.message}`
+          );
+          reproductionContext = JSON.stringify({
+            reproduced: false,
+            error: reproduceResult.error.message,
+          });
+        } else if (reproduceResult.status !== 0) {
+          const detail = (
+            reproduceResult.stderr ||
+            reproduceResult.stdout ||
+            "unknown error"
+          ).trim();
+          console.warn(`[flaky-reproduce] failed: ${detail}`);
+          reproductionContext = JSON.stringify({
+            reproduced: false,
+            error: detail,
+          });
+        } else {
+          reproductionContext = reproduceResult.stdout.trim();
+          console.log("[flaky-reproduce] baseline complete");
+        }
+      }
+
       return {
         message: {
           customType: "flaky-job-info",
           content:
             "Deterministic flaky job info preloaded by fetch_flaky_job_info.py:\n" +
-            context,
+            context +
+            "\n\nWorkspace preparation result from prepare_target_repo.py:\n" +
+            workspaceContext +
+            "\n\nBaseline reproduction result from reproduce_flaky_test.py:\n" +
+            reproductionContext,
           display: true,
         },
       };

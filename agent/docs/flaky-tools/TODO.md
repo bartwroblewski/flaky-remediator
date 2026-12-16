@@ -45,11 +45,23 @@ Implemented in `agent/scripts/fetch_flaky_job_info.py`, hooked into the Pi `befo
 - [x] Run only once per session, avoiding repeated fetches.
 - [x] Add tests with sample logs/JUnit XML.
 
-### Pre-agent baseline (optional): initial `flaky reproduce <job_id>`
+### Pre-agent: prepare target repo — implemented
 
-- [ ] Replay the exact failing command locally using a shared core implementation.
-- [ ] Record compact pass/fail summary as baseline context.
-- [ ] Add tests for pass, fail, and missing-command cases.
+Implemented in `agent/scripts/prepare_target_repo.py` and run by the Pi `before_agent_start` extension after `fetch_flaky_job_info.py` and before reproduction. It assumes the target image/workdir already contains the target repo checkout and commit locally, performs no network/GitHub access, checks out the passed-in SHA detached, and verifies `HEAD == job.sha`. Dependency-change checks are intentionally out of scope.
+
+- [x] Require the target workdir to already be a git repository checkout.
+- [x] Locally check out the passed-in job SHA with no fetch/network access.
+- [x] Verify `HEAD` matches the job SHA and emit compact JSON.
+- [x] Add test with a local git repository and stale/dirty pre-existing workdir files.
+
+### Pre-agent baseline: reproduction — implemented
+
+Implemented in `agent/scripts/reproduce_flaky_test.py` and run by the Pi `before_agent_start` extension after `fetch_flaky_job_info.py`. It consumes the fetched job JSON and returns compact baseline reproduction JSON.
+
+- [x] Replay the exact failing pytest command locally using a shared core implementation (no SHA/branch handling; workspace checkout is a separate step).
+- [x] Record compact pass/fail summary as baseline context.
+- [x] Add tests for pass, fail, and missing-command cases.
+- [x] Keep bisect as a separate agent tool/exploratory step; baseline reproduction only answers whether the recorded command reproduces locally.
 
 ### Post-agent: final `flaky verify`
 
