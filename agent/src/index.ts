@@ -4,11 +4,62 @@ import {
   getAgentDir,
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createAgentEnvironment } from "./settings.js";
 
 export interface RunAgentOptions {
   cwd?: string;
+}
+
+const FLAKY_JOB_SCRIPT_PATH = fileURLToPath(
+  new URL("../scripts/flaky_job.py", import.meta.url)
+);
+
+function flakyJobBootstrapExtension(pi: ExtensionAPI) {
+  let loaded = false;
+
+  pi.on("before_agent_start", async () => {
+    const jobId = process.env.FLAKY_JOB_ID?.trim();
+    if (!jobId || loaded) return;
+    loaded = true;
+
+    console.log(`[flaky-job] preloading GitHub job ${jobId}...`);
+    const result = spawnSync(
+      "python3",
+      [FLAKY_JOB_SCRIPT_PATH, "--job-id", jobId],
+      {
+        cwd: process.cwd(),
+        env: process.env,
+        encoding: "utf8",
+        timeout: 120_000,
+        maxBuffer: 10 * 1024 * 1024,
+      }
+    );
+
+    if (result.error) {
+      throw result.error;
+    }
+    if (result.status !== 0) {
+      const detail = (result.stderr || result.stdout || "unknown error").trim();
+      console.error(`[flaky-job] failed: ${detail}`);
+      throw new Error(`flaky job bootstrap failed: ${detail}`);
+    }
+
+    const context = result.stdout.trim();
+    if (!context) return;
+
+    console.log("[flaky-job] context ready");
+    return {
+      message: {
+        customType: "flaky-job",
+        content:
+          "Deterministic flaky job context preloaded by flaky_job.py:\n" + context,
+        display: true,
+      },
+    };
+  });
 }
 
 /**
@@ -31,6 +82,7 @@ export async function runAgent(
     agentDir: getAgentDir(),
     settingsManager,
     noExtensions: true,
+    extensionFactories: [flakyJobBootstrapExtension],
   });
   await resourceLoader.reload();
 
