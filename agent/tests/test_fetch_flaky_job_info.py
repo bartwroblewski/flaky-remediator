@@ -50,13 +50,6 @@ class FlakyJobParserTests(unittest.TestCase):
         self.assertEqual(parsed["seed"], 12345)
         self.assertIn("tests/test_api.py::test_timezone", parsed["failed_tests"])
 
-    def test_trim_failure_log_starts_at_failures_section(self) -> None:
-        trimmed = flaky_job.trim_failure_log(SAMPLE_LOG)
-
-        self.assertTrue(trimmed.startswith("=================================== FAILURES"))
-        self.assertIn("test_timezone", trimmed)
-        self.assertNotIn("##[group]Run pytest", trimmed)
-
     def test_parse_junit_documents_extracts_failures_and_errors(self) -> None:
         parsed = flaky_job.parse_junit_documents([("report.xml", SAMPLE_JUNIT)])
 

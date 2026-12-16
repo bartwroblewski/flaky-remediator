@@ -2,10 +2,23 @@
 """Fetch and summarize a failed GitHub Actions pytest job.
 
 Intended to run as a deterministic pre-agent step. It can also be executed
-standalone for testing:
+standalone for testing from the repository root.
 
-  python3 agent/scripts/fetch_flaky_job_info.py 140171144437 \
-      --repo bartwroblewski/flaky-bench
+Standalone usage:
+
+  GH_TOKEN=github_pat_... python3 agent/scripts/fetch_flaky_job_info.py \
+      140171144437 --repo bartwroblewski/flaky-bench
+
+  # Pretty-printed output:
+  GH_TOKEN=github_pat_... python3 agent/scripts/fetch_flaky_job_info.py \
+      140171144437 --repo bartwroblewski/flaky-bench --pretty
+
+  # Write result to a file:
+  GH_TOKEN=github_pat_... python3 agent/scripts/fetch_flaky_job_info.py \
+      140171144437 --repo bartwroblewski/flaky-bench --output /tmp/job-info.json
+
+  # If run inside a git checkout, --repo can be omitted:
+  GH_TOKEN=github_pat_... python3 agent/scripts/fetch_flaky_job_info.py 140171144437
 
 Environment:
   GH_TOKEN            GitHub token with Actions read access (required)
@@ -33,14 +46,12 @@ from typing import Any
 from xml.etree import ElementTree
 
 API_BASE = "https://api.github.com"
-DEFAULT_MAX_LOG_CHARS = 4000
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 GITHUB_LOG_TIMESTAMP_RE = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s?"
 )
 FAILED_LINE_RE = re.compile(r"^\s*(?:FAILED|ERROR)\s+([^\s]+)")
-MARKER_RE = re.compile(r"^=+\s*(?:FAILURES|ERRORS|short test summary info)\s*=+", re.IGNORECASE)
 SEED_PATTERNS = [
     re.compile(r"--randomly-seed[=\s]+(-?\d+)", re.IGNORECASE),
     re.compile(r"\brandomly[- ]?seed\b[=:\s]+(-?\d+)", re.IGNORECASE),
@@ -217,22 +228,6 @@ def parse_pytest_log(log_text: str) -> dict[str, Any]:
     }
 
 
-def trim_failure_log(log_text: str, max_chars: int = DEFAULT_MAX_LOG_CHARS) -> str:
-    lines = clean_log_lines(log_text)
-    start_index: int | None = None
-    for index, line in enumerate(lines):
-        if MARKER_RE.match(line.strip()):
-            start_index = index
-            break
-    if start_index is None:
-        start_index = max(0, len(lines) - 100)
-
-    selected = "\n".join(lines[start_index:]).strip()
-    if not selected and lines:
-        selected = "\n".join(lines[-60:]).strip()
-    return truncate(selected, max_chars)
-
-
 def parse_junit_documents(documents: list[tuple[str, bytes]]) -> dict[str, Any]:
     failures: list[dict[str, Any]] = []
     tests_total = 0
@@ -315,7 +310,6 @@ def fetch_job_info(
     client: GitHubClient,
     repo: str,
     job_id: int,
-    max_log_chars: int,
 ) -> dict[str, Any]:
     job = client.get_json(f"/repos/{repo}/actions/jobs/{job_id}")
     run_id_raw = job.get("run_id")
@@ -337,7 +331,6 @@ def fetch_job_info(
         warnings.append(f"job log download failed: {exc}")
 
     parsed_log = parse_pytest_log(log_text)
-    trimmed_log = trim_failure_log(log_text, max_chars=max_log_chars)
 
     xml_documents: list[tuple[str, bytes]] = []
     if run_id_raw is not None:
@@ -347,66 +340,48 @@ def fetch_job_info(
     junit = parse_junit_documents(xml_documents)
     failures = junit["failures"]
 
+    # Prefer runnable pytest node IDs from the log; fall back to JUnit names
+    # only when the log did not expose any failed tests.
     failed_tests = list(parsed_log["failed_tests"])
+    compact_failures: list[dict[str, Any]] = []
     for failure in failures:
         test_name = failure.get("test")
-        if test_name and test_name not in failed_tests:
+        if not failed_tests and test_name:
             failed_tests.append(test_name)
+        compact: dict[str, Any] = {}
+        for key in ("test", "type", "file", "line", "message"):
+            value = failure.get(key)
+            if value is not None and value != "":
+                compact[key] = value
+        if compact:
+            compact_failures.append(compact)
 
-    failed_steps = []
-    for step in job.get("steps") or []:
-        if step.get("conclusion") in {"failure", "cancelled", "timed_out", "action_required"}:
-            failed_steps.append(
-                {
-                    "name": step.get("name"),
-                    "status": step.get("status"),
-                    "conclusion": step.get("conclusion"),
-                }
-            )
+    pytest_info: dict[str, Any] = {}
+    if parsed_log["command"]:
+        pytest_info["command"] = parsed_log["command"]
+    if parsed_log["seed"] is not None:
+        pytest_info["seed"] = parsed_log["seed"]
+    if failed_tests:
+        pytest_info["failed_tests"] = failed_tests
 
-    pull_requests = []
-    for pr in run.get("pull_requests") or []:
-        pull_requests.append(
-            {
-                "number": pr.get("number"),
-                "url": pr.get("html_url") or pr.get("url"),
-            }
-        )
+    result: dict[str, Any] = {
+        "repo": repo,
+        "job_id": job.get("id", job_id),
+        "job_url": job.get("html_url") or job.get("url"),
+        "branch": run.get("head_branch"),
+        "sha": run.get("head_sha") or job.get("head_sha"),
+        "pytest": pytest_info,
+    }
+    if compact_failures:
+        result["failures"] = compact_failures
+    if warnings:
+        result["warnings"] = warnings
 
+    # Drop top-level null/empty values while keeping the schema easy to consume.
     return {
-        "job": {
-            "id": job.get("id", job_id),
-            "name": job.get("name"),
-            "status": job.get("status"),
-            "conclusion": job.get("conclusion"),
-            "url": job.get("html_url") or job.get("url"),
-            "started_at": job.get("started_at"),
-            "completed_at": job.get("completed_at"),
-            "failed_steps": failed_steps,
-        },
-        "repo": {
-            "full_name": repo,
-            "url": f"https://github.com/{repo}",
-        },
-        "run": {
-            "id": run_id_raw,
-            "url": run.get("html_url") or job.get("run_url"),
-            "name": run.get("name"),
-            "event": run.get("event"),
-            "status": run.get("status"),
-            "conclusion": run.get("conclusion"),
-            "branch": run.get("head_branch"),
-            "sha": run.get("head_sha") or job.get("head_sha"),
-            "pull_requests": pull_requests,
-        },
-        "pytest": {
-            "command": parsed_log["command"],
-            "seed": parsed_log["seed"],
-            "failed_tests": failed_tests,
-        },
-        "failures": failures,
-        "failure_excerpt": trimmed_log,
-        "warnings": warnings,
+        key: value
+        for key, value in result.items()
+        if value is not None and value != "" and value != {}
     }
 
 
@@ -419,12 +394,6 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--repo",
         default=None,
         help="Repository in OWNER/REPO form (fallback: GITHUB_REPOSITORY or git origin)",
-    )
-    parser.add_argument(
-        "--max-log-chars",
-        type=int,
-        default=DEFAULT_MAX_LOG_CHARS,
-        help=f"Maximum chars of failure log excerpt (default: {DEFAULT_MAX_LOG_CHARS})",
     )
     parser.add_argument(
         "--pretty",
@@ -457,7 +426,6 @@ def main(argv: list[str] | None = None) -> int:
             client=client,
             repo=repo,
             job_id=job_id,
-            max_log_chars=args.max_log_chars,
         )
     except Exception as exc:
         print(str(exc), file=sys.stderr)
