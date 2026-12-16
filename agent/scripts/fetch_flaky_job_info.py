@@ -1,19 +1,18 @@
 #!/usr/bin/env python3
-"""Deterministic pre-agent bootstrap for a failed GitHub Actions pytest job.
+"""Fetch and summarize a failed GitHub Actions pytest job.
 
-Reads:
-  GH_TOKEN            GitHub token with read access to Actions/job logs/artifacts (required)
-  FLAKY_JOB_ID        Job ID when not passed via --job-id
-  GITHUB_REPOSITORY   owner/repo; falls back to FLAKY_REPO or git origin remote
-  FLAKY_CONTEXT_DIR   Where to write compact context artifacts (default: /tmp/flaky-context)
+Intended to run as a deterministic pre-agent step. It can also be executed
+standalone for testing:
 
-Writes compact artifacts into the context directory:
-  job.json
-  failures.json
-  job.log.trimmed
-  report.xml          (when a JUnit XML artifact is found)
+  python3 agent/scripts/fetch_flaky_job_info.py 140171144437 \
+      --repo bartwroblewski/flaky-bench
 
-Prints compact JSON to stdout. Exits nonzero on failure.
+Environment:
+  GH_TOKEN            GitHub token with Actions read access (required)
+  GITHUB_REPOSITORY   Optional OWNER/REPO fallback if --repo is omitted
+
+Outputs compact JSON to stdout. Use --pretty for readable output or --output
+PATH to write the JSON to a file.
 """
 
 from __future__ import annotations
@@ -29,14 +28,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
 
 API_BASE = "https://api.github.com"
-DEFAULT_CONTEXT_DIR = "/tmp/flaky-context"
-DEFAULT_MAX_LOG_BYTES = 8000
+DEFAULT_MAX_LOG_CHARS = 4000
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 GITHUB_LOG_TIMESTAMP_RE = re.compile(
@@ -49,6 +46,7 @@ SEED_PATTERNS = [
     re.compile(r"\brandomly[- ]?seed\b[=:\s]+(-?\d+)", re.IGNORECASE),
     re.compile(r"\brandom(?:\s+)?seed\b[=:\s]+(-?\d+)", re.IGNORECASE),
 ]
+ARTIFACT_NAME_RE = re.compile(r"(junit|pytest|test[-_]?results?|report)", re.IGNORECASE)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -88,7 +86,7 @@ def parse_repo_from_remote(url: str) -> str | None:
 
 
 def resolve_repo(explicit: str | None) -> str:
-    candidate = (explicit or os.environ.get("GITHUB_REPOSITORY") or os.environ.get("FLAKY_REPO") or "").strip()
+    candidate = (explicit or os.environ.get("GITHUB_REPOSITORY") or "").strip()
     if candidate:
         repo = parse_repo_from_remote(candidate)
         if repo:
@@ -105,7 +103,7 @@ def resolve_repo(explicit: str | None) -> str:
         ).strip()
     except Exception as exc:
         raise RuntimeError(
-            "Repository is unknown. Set GITHUB_REPOSITORY=OWNER/REPO or pass --repo."
+            "Repository is unknown. Pass --repo OWNER/REPO or set GITHUB_REPOSITORY."
         ) from exc
 
     repo = parse_repo_from_remote(remote)
@@ -219,7 +217,7 @@ def parse_pytest_log(log_text: str) -> dict[str, Any]:
     }
 
 
-def trim_failure_log(log_text: str, max_chars: int = DEFAULT_MAX_LOG_BYTES) -> str:
+def trim_failure_log(log_text: str, max_chars: int = DEFAULT_MAX_LOG_CHARS) -> str:
     lines = clean_log_lines(log_text)
     start_index: int | None = None
     for index, line in enumerate(lines):
@@ -227,11 +225,11 @@ def trim_failure_log(log_text: str, max_chars: int = DEFAULT_MAX_LOG_BYTES) -> s
             start_index = index
             break
     if start_index is None:
-        start_index = max(0, len(lines) - 200)
+        start_index = max(0, len(lines) - 100)
 
     selected = "\n".join(lines[start_index:]).strip()
     if not selected and lines:
-        selected = "\n".join(lines[-100:]).strip()
+        selected = "\n".join(lines[-60:]).strip()
     return truncate(selected, max_chars)
 
 
@@ -270,9 +268,8 @@ def fetch_artifacts(
     client: GitHubClient,
     repo: str,
     run_id: int,
-) -> tuple[list[dict[str, Any]], list[tuple[str, bytes]], list[str]]:
+) -> tuple[list[tuple[str, bytes]], list[str]]:
     warnings: list[str] = []
-    metadata: list[dict[str, Any]] = []
     xml_documents: list[tuple[str, bytes]] = []
 
     try:
@@ -280,25 +277,21 @@ def fetch_artifacts(
             f"/repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100"
         )
     except Exception as exc:
-        return metadata, xml_documents, [f"artifact lookup failed: {exc}"]
+        return xml_documents, [f"artifact lookup failed: {exc}"]
 
     for artifact in payload.get("artifacts", []):
         name = artifact.get("name") or ""
-        expired = bool(artifact.get("expired"))
-        metadata.append(
-            {
-                "name": name,
-                "size_in_bytes": artifact.get("size_in_bytes"),
-                "expired": expired,
-            }
-        )
-        if expired or not re.search(r"(test|pytest|junit|report|result)", name, re.IGNORECASE):
+        size = artifact.get("size_in_bytes") or 0
+        if bool(artifact.get("expired")):
+            continue
+        if not ARTIFACT_NAME_RE.search(name):
+            continue
+        if isinstance(size, int) and size > 50_000_000:
+            warnings.append(f"skipped large artifact '{name}' ({size} bytes)")
             continue
 
         try:
-            archive = client.get_bytes(
-                artifact.get("archive_download_url") or "",
-            )
+            archive = client.get_bytes(artifact.get("archive_download_url") or "")
             with zipfile.ZipFile(io.BytesIO(archive)) as zf:
                 for info in zf.infolist():
                     if not info.filename.lower().endswith(".xml"):
@@ -310,65 +303,50 @@ def fetch_artifacts(
                     if b"testsuite" not in content[:20000]:
                         continue
                     xml_documents.append((f"{name}:{info.filename}", content))
+                    if len(xml_documents) >= 5:
+                        return xml_documents, warnings
         except Exception as exc:
             warnings.append(f"failed to download/read artifact '{name}': {exc}")
 
-    return metadata, xml_documents, warnings
+    return xml_documents, warnings
 
 
-def build_context(
+def fetch_job_info(
     client: GitHubClient,
     repo: str,
     job_id: int,
-    context_dir: Path,
-    refresh: bool,
     max_log_chars: int,
 ) -> dict[str, Any]:
-    job_json_path = context_dir / "job.json"
-    if not refresh and job_json_path.is_file():
-        try:
-            cached = json.loads(job_json_path.read_text(encoding="utf-8"))
-            cached_repo = (cached.get("repo") or {}).get("full_name")
-            if str((cached.get("job") or {}).get("id")) == str(job_id) and cached_repo == repo:
-                cached["cached"] = True
-                return cached
-        except Exception:
-            pass
-
     job = client.get_json(f"/repos/{repo}/actions/jobs/{job_id}")
     run_id_raw = job.get("run_id")
     run: dict[str, Any] = {}
-    run_warnings: list[str] = []
+    warnings: list[str] = []
+
     if run_id_raw is not None:
         try:
             run = client.get_json(f"/repos/{repo}/actions/runs/{int(run_id_raw)}")
         except Exception as exc:
-            run_warnings.append(f"run lookup failed: {exc}")
+            warnings.append(f"run lookup failed: {exc}")
 
     log_text = ""
-    log_warning: str | None = None
     try:
         log_text = client.get_bytes(
             f"/repos/{repo}/actions/jobs/{job_id}/logs"
         ).decode("utf-8", errors="replace")
     except Exception as exc:
-        log_warning = str(exc)
+        warnings.append(f"job log download failed: {exc}")
 
     parsed_log = parse_pytest_log(log_text)
     trimmed_log = trim_failure_log(log_text, max_chars=max_log_chars)
 
-    artifact_metadata: list[dict[str, Any]] = []
     xml_documents: list[tuple[str, bytes]] = []
-    artifact_warnings: list[str] = []
     if run_id_raw is not None:
-        artifact_metadata, xml_documents, artifact_warnings = fetch_artifacts(
-            client, repo, int(run_id_raw)
-        )
+        xml_documents, artifact_warnings = fetch_artifacts(client, repo, int(run_id_raw))
+        warnings.extend(artifact_warnings)
 
     junit = parse_junit_documents(xml_documents)
     failures = junit["failures"]
 
-    # Merge failed test identifiers from the log and JUnit XML.
     failed_tests = list(parsed_log["failed_tests"])
     for failure in failures:
         test_name = failure.get("test")
@@ -395,11 +373,7 @@ def build_context(
             }
         )
 
-    warnings = [w for w in [*run_warnings, *artifact_warnings] if w]
-    if log_warning:
-        warnings.append(f"job log download failed: {log_warning}")
-
-    result: dict[str, Any] = {
+    return {
         "job": {
             "id": job.get("id", job_id),
             "name": job.get("name"),
@@ -431,100 +405,72 @@ def build_context(
             "failed_tests": failed_tests,
         },
         "failures": failures,
-        "artifacts": artifact_metadata,
         "failure_excerpt": trimmed_log,
         "warnings": warnings,
-        "context_dir": str(context_dir),
-        "cached": False,
-        "fetched_at": datetime.now(timezone.utc).isoformat(),
     }
-
-    context_dir.mkdir(parents=True, exist_ok=True)
-    (context_dir / "job.json").write_text(
-        json.dumps(result, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    (context_dir / "failures.json").write_text(
-        json.dumps(failures, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    (context_dir / "job.log.trimmed").write_text(trimmed_log + "\n", encoding="utf-8")
-    if xml_documents:
-        (context_dir / "report.xml").write_bytes(xml_documents[0][1])
-
-    return result
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Fetch and summarize a failed GitHub Actions pytest job."
     )
+    parser.add_argument("job_id", help="GitHub Actions job ID")
     parser.add_argument(
-        "job_id",
-        nargs="?",
+        "--repo",
         default=None,
-        help="GitHub Actions job ID (defaults to FLAKY_JOB_ID)",
-    )
-    parser.add_argument("--job-id", dest="job_id_opt", default=None, help=argparse.SUPPRESS)
-    parser.add_argument("--repo", default=None, help="Repository in OWNER/REPO form")
-    parser.add_argument(
-        "--context-dir",
-        default=None,
-        help=f"Directory for context artifacts (default: FLAKY_CONTEXT_DIR or {DEFAULT_CONTEXT_DIR})",
-    )
-    parser.add_argument(
-        "--refresh",
-        action="store_true",
-        help="Ignore cached context and fetch fresh GitHub data",
+        help="Repository in OWNER/REPO form (fallback: GITHUB_REPOSITORY or git origin)",
     )
     parser.add_argument(
         "--max-log-chars",
         type=int,
-        default=DEFAULT_MAX_LOG_BYTES,
-        help=f"Maximum chars of failure log excerpt (default: {DEFAULT_MAX_LOG_BYTES})",
+        default=DEFAULT_MAX_LOG_CHARS,
+        help=f"Maximum chars of failure log excerpt (default: {DEFAULT_MAX_LOG_CHARS})",
+    )
+    parser.add_argument(
+        "--pretty",
+        action="store_true",
+        help="Pretty-print JSON output",
+    )
+    parser.add_argument(
+        "--output",
+        default=None,
+        help="Optional path to write JSON output to",
     )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv or sys.argv[1:])
-    job_id_raw = args.job_id_opt or args.job_id or os.environ.get("FLAKY_JOB_ID") or ""
-    if not str(job_id_raw).strip():
-        print(
-            "Job ID is required. Pass it as an argument or set FLAKY_JOB_ID.",
-            file=sys.stderr,
-        )
-        return 2
 
     try:
-        job_id = int(str(job_id_raw).strip())
+        job_id = int(str(args.job_id).strip())
     except ValueError:
-        print(f"Invalid job ID: {job_id_raw}", file=sys.stderr)
+        print(f"Invalid job ID: {args.job_id}", file=sys.stderr)
         return 2
 
     token = (os.environ.get("GH_TOKEN") or "").strip()
-    context_dir = Path(
-        args.context_dir
-        or os.environ.get("FLAKY_CONTEXT_DIR")
-        or DEFAULT_CONTEXT_DIR
-    )
 
     try:
         repo = resolve_repo(args.repo)
         client = GitHubClient(token)
-        result = build_context(
+        result = fetch_job_info(
             client=client,
             repo=repo,
             job_id=job_id,
-            context_dir=context_dir,
-            refresh=bool(args.refresh),
             max_log_chars=args.max_log_chars,
         )
     except Exception as exc:
         print(str(exc), file=sys.stderr)
         return 1
 
-    print(json.dumps(result, separators=(",", ":")))
+    rendered = (
+        json.dumps(result, indent=2, sort_keys=True)
+        if args.pretty
+        else json.dumps(result, separators=(",", ":"))
+    )
+    if args.output:
+        Path(args.output).write_text(rendered + "\n", encoding="utf-8")
+    print(rendered)
     return 0
 
 

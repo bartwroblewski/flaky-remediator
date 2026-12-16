@@ -10,12 +10,13 @@ Recommended split:
 
 All commands/tools should return compact, structured JSON by default, support nonzero exit codes on failure, and avoid dumping full logs/code unless explicitly requested.
 
-### Environment assumptions
+### Environment and contract assumptions
 
 - `GH_TOKEN` is assumed to be present in the environment (for example via `sandbox/.env` / Modal Secret). The deterministic job step reads it directly.
-- `FLAKY_JOB_ID` identifies the primary GitHub Actions job for the deterministic pre-agent step.
-- `GITHUB_REPOSITORY` may provide `OWNER/REPO`; otherwise the script falls back to `FLAKY_REPO` or the git `origin` remote.
-- `FLAKY_CONTEXT_DIR` optionally overrides the context artifact directory (default: `/tmp/flaky-context`).
+- The agent receives a JSON payload with `job_id` and optional `repo`: `{"job_id":"140171144437","repo":"OWNER/REPO"}`. The prompt is hardcoded as the flaky-remediator system prompt.
+- The job ID is passed as a command-line argument to the Python deterministic step; it is not read from an environment variable.
+- The Python step prints compact JSON directly and injects it into the agent context. No context-directory files are required; `--pretty` and `--output PATH` are available for standalone debugging.
+- For standalone execution, `--repo` overrides repository detection; otherwise `GITHUB_REPOSITORY` or the git `origin` remote is used.
 
 ## Shared foundations
 
@@ -32,16 +33,16 @@ All commands/tools should return compact, structured JSON by default, support no
 
 These should be wired into the runner/orchestrator explicitly.
 
-### Pre-agent: `flaky job <job_id>` — implemented
+### Pre-agent: fetch flaky job info — implemented
 
-Implemented in `agent/scripts/flaky_job.py`, hooked into the Pi `before_agent_start` lifecycle via an inline extension in `agent/src/index.ts`, and activated when `FLAKY_JOB_ID` is set.
+Implemented in `agent/scripts/fetch_flaky_job_info.py`, hooked into the Pi `before_agent_start` lifecycle via an inline extension in `agent/src/index.ts`, and driven by the agent's JSON payload (`job_id`, optional `repo`).
 
 - [x] Resolve job ID to run, repository, branch, SHA, and URL.
 - [x] Fetch job logs and relevant artifacts.
 - [x] Extract failed tests, error messages, tracebacks, pytest command, and random seed.
 - [x] Return only the relevant failure blocks, not the full log.
-- [x] Write compact context artifacts for the agent/session, e.g. `job.json`, `failures.json`, `job.log.trimmed`.
-- [x] Cache job metadata/artifacts for reuse within the session.
+- [x] Return a compact JSON payload injected into agent context; optionally write it with `--output` for debugging.
+- [x] Run only once per session, avoiding repeated fetches.
 - [x] Add tests with sample logs/JUnit XML.
 
 ### Pre-agent baseline (optional): initial `flaky reproduce <job_id>`

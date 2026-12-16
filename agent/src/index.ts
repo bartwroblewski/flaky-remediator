@@ -9,57 +9,96 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createAgentEnvironment } from "./settings.js";
 
-export interface RunAgentOptions {
-  cwd?: string;
+export interface AgentPayload {
+  job_id: string | number;
+  repo?: string;
 }
 
-const FLAKY_JOB_SCRIPT_PATH = fileURLToPath(
-  new URL("../scripts/flaky_job.py", import.meta.url)
+export interface RunAgentOptions {
+  cwd?: string;
+  payload?: AgentPayload;
+}
+
+const FLAKY_JOB_INFO_SCRIPT_PATH = fileURLToPath(
+  new URL("../scripts/fetch_flaky_job_info.py", import.meta.url)
 );
 
-function flakyJobBootstrapExtension(pi: ExtensionAPI) {
-  let loaded = false;
+const FLAKY_REMEDIATOR_SYSTEM_PROMPT = `You are flaky-remediator, an autonomous specialist agent for diagnosing and fixing flaky tests.
 
-  pi.on("before_agent_start", async () => {
-    const jobId = process.env.FLAKY_JOB_ID?.trim();
-    if (!jobId || loaded) return;
-    loaded = true;
+You work inside the target repository in the current working directory. Use the preloaded GitHub job context to understand the failed job, reproduce the failure deterministically, identify the minimal root cause, apply a focused fix, and verify it. Prefer test isolation and minimal diffs over broad refactors. Do not invent job metadata; rely on the provided context and the repository itself.`;
 
-    console.log(`[flaky-job] preloading GitHub job ${jobId}...`);
-    const result = spawnSync(
-      "python3",
-      [FLAKY_JOB_SCRIPT_PATH, "--job-id", jobId],
-      {
+const FLAKY_REMEDIATOR_TASK_PROMPT =
+  "Investigate and fix the flaky test failure described in the preloaded GitHub job context.";
+
+function parseAgentPayload(raw: string): AgentPayload {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error(
+      'Agent payload must be valid JSON, e.g. {"job_id":"140171144437","repo":"OWNER/REPO"}'
+    );
+  }
+
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Agent payload must be a JSON object");
+  }
+
+  const record = parsed as Record<string, unknown>;
+  const jobId = record.job_id;
+  if (typeof jobId !== "string" && typeof jobId !== "number") {
+    throw new Error("Agent payload must include job_id as a string or number");
+  }
+  const repo = typeof record.repo === "string" ? record.repo : undefined;
+  return { job_id: jobId, repo };
+}
+
+function createFlakyJobBootstrapExtension(payload: AgentPayload) {
+  return (pi: ExtensionAPI) => {
+    let loaded = false;
+
+    pi.on("before_agent_start", async () => {
+      if (loaded) return;
+      loaded = true;
+
+      console.log(`[flaky-job-info] preloading GitHub job ${payload.job_id}...`);
+      const scriptArgs = [FLAKY_JOB_INFO_SCRIPT_PATH, String(payload.job_id)];
+      if (payload.repo) {
+        scriptArgs.push("--repo", payload.repo);
+      }
+
+      const result = spawnSync("python3", scriptArgs, {
         cwd: process.cwd(),
         env: process.env,
         encoding: "utf8",
         timeout: 120_000,
         maxBuffer: 10 * 1024 * 1024,
+      });
+
+      if (result.error) {
+        throw result.error;
       }
-    );
+      if (result.status !== 0) {
+        const detail = (result.stderr || result.stdout || "unknown error").trim();
+        console.error(`[flaky-job-info] failed: ${detail}`);
+        throw new Error(`flaky job bootstrap failed: ${detail}`);
+      }
 
-    if (result.error) {
-      throw result.error;
-    }
-    if (result.status !== 0) {
-      const detail = (result.stderr || result.stdout || "unknown error").trim();
-      console.error(`[flaky-job] failed: ${detail}`);
-      throw new Error(`flaky job bootstrap failed: ${detail}`);
-    }
+      const context = result.stdout.trim();
+      if (!context) return;
 
-    const context = result.stdout.trim();
-    if (!context) return;
-
-    console.log("[flaky-job] context ready");
-    return {
-      message: {
-        customType: "flaky-job",
-        content:
-          "Deterministic flaky job context preloaded by flaky_job.py:\n" + context,
-        display: true,
-      },
-    };
-  });
+      console.log("[flaky-job-info] context ready");
+      return {
+        message: {
+          customType: "flaky-job-info",
+          content:
+            "Deterministic flaky job info preloaded by fetch_flaky_job_info.py:\n" +
+            context,
+          display: true,
+        },
+      };
+    });
+  };
 }
 
 /**
@@ -82,7 +121,10 @@ export async function runAgent(
     agentDir: getAgentDir(),
     settingsManager,
     noExtensions: true,
-    extensionFactories: [flakyJobBootstrapExtension],
+    systemPrompt: FLAKY_REMEDIATOR_SYSTEM_PROMPT,
+    extensionFactories: options.payload
+      ? [createFlakyJobBootstrapExtension(options.payload)]
+      : [],
   });
   await resourceLoader.reload();
 
@@ -234,17 +276,17 @@ export async function runAgent(
 }
 
 async function main(): Promise<void> {
-  const prompt =
-    process.argv.slice(2).join(" ").trim() ||
-    process.env.PROMPT?.trim();
-
-  if (!prompt) {
-    console.error('Usage: node dist/index.js "<prompt>"');
+  const rawPayload = process.argv.slice(2).join(" ").trim();
+  if (!rawPayload) {
+    console.error(
+      'Usage: node dist/index.js \'{"job_id":"140171144437","repo":"OWNER/REPO"}\''
+    );
     process.exitCode = 1;
     return;
   }
 
-  await runAgent(prompt);
+  const payload = parseAgentPayload(rawPayload);
+  await runAgent(FLAKY_REMEDIATOR_TASK_PROMPT, { payload });
 }
 
 const isEntrypoint =

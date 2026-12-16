@@ -3,8 +3,8 @@ import importlib.util
 import unittest
 from pathlib import Path
 
-SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "flaky_job.py"
-spec = importlib.util.spec_from_file_location("flaky_job", SCRIPT_PATH)
+SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "fetch_flaky_job_info.py"
+spec = importlib.util.spec_from_file_location("fetch_flaky_job_info", SCRIPT_PATH)
 flaky_job = importlib.util.module_from_spec(spec)
 assert spec.loader is not None
 spec.loader.exec_module(flaky_job)

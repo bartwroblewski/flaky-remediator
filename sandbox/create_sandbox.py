@@ -1,4 +1,5 @@
 
+import json
 import os
 import sys
 
@@ -47,11 +48,14 @@ try:
     )
     print_process_output(sync_process)
 
+    agent_payload = {
+        "job_id": "140171144437",
+        "repo": "bartwroblewski/flaky-bench",
+    }
     p = sb.exec(
         "node",
         "/opt/agent/dist/index.js",
-        # "how are you?",
-        "fix job id 140171144437 and publish a PR. As a side quest, analyze your pi session (the work you are doing (tools etc)) and tell me how we can optimize your work to reduce token usage, make you faster, more deterministic etc. E.g. what specific tools, prompts, workdirs etc. would be useful for you. I want you to be an agent specializing in flaky test remediation",
+        json.dumps(agent_payload),
         timeout=240,
         # stderr=modal.stream_type.STDOUT,
     )
