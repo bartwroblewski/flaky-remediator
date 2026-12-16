@@ -24,7 +24,7 @@ All commands/tools should return compact, structured JSON by default, support no
 - [ ] Define shared JSON output and error formatting.
 - [ ] Add compact artifact/metadata caching under a predictable local/session directory.
 - [ ] Add shared GitHub API helpers for job/run/repo/PR data.
-- [ ] Add pytest log/JUnit XML parsers for failed-test extraction, command parsing, and seeds.
+- [ ] Add pytest log/JUnit XML parsers for failed-test extraction and command parsing.
 - [ ] Install/configure `gh` CLI or GitHub MCP support for tool workflows.
 - [ ] Configure git credential helper so fetch/push/PR operations work without tokenized URLs.
 - [ ] Add basic tests for shared helpers.
@@ -39,7 +39,7 @@ Implemented in `agent/scripts/fetch_flaky_job_info.py`, hooked into the Pi `befo
 
 - [x] Resolve job ID to run, repository, branch, SHA, and URL.
 - [x] Fetch job logs and relevant artifacts.
-- [x] Extract failed tests, error messages, tracebacks, pytest command, and random seed.
+- [x] Extract failed tests, error messages, tracebacks, and pytest command.
 - [x] Return only the relevant failure blocks, not the full log.
 - [x] Return a compact JSON payload injected into agent context; optionally write it with `--output` for debugging.
 - [x] Run only once per session, avoiding repeated fetches.
@@ -47,15 +47,14 @@ Implemented in `agent/scripts/fetch_flaky_job_info.py`, hooked into the Pi `befo
 
 ### Pre-agent baseline (optional): initial `flaky reproduce <job_id>`
 
-- [ ] Replay the exact failing command and seed locally using a shared core implementation.
-- [ ] Record pass/fail summary and first failing seed as baseline context.
+- [ ] Replay the exact failing command locally using a shared core implementation.
+- [ ] Record compact pass/fail summary as baseline context.
 - [ ] Add tests for pass, fail, and missing-command cases.
 
 ### Post-agent: final `flaky verify`
 
 - [ ] Run deterministic forward order.
 - [ ] Run deterministic reverse order.
-- [ ] Run fixed seed list.
 - [ ] Support optional `--repeat N`.
 - [ ] Parse JUnit XML into a compact summary.
 - [ ] Fail with nonzero exit code if verification fails.
@@ -77,10 +76,9 @@ Expose these to the agent for decisions/iteration during the task.
 
 ### `flaky reproduce <job_id>`
 
-- [ ] Replay the exact failing command/seed locally.
+- [ ] Replay the exact failing command locally.
 - [ ] Run forward and reverse deterministic orders.
-- [ ] Run a fixed seed matrix.
-- [ ] Return pass/fail summary and first failing seed.
+- [ ] Return compact pass/fail summary.
 - [ ] Keep full pytest output behind an explicit verbose flag.
 - [ ] Reuse the same core implementation as the deterministic baseline step.
 
@@ -88,7 +86,6 @@ Expose these to the agent for decisions/iteration during the task.
 
 - [ ] Forward-order verification.
 - [ ] Reverse-order verification.
-- [ ] Fixed seed list verification.
 - [ ] Optional `--repeat N`.
 - [ ] Compact JUnit XML summary.
 - [ ] Reuse the same core implementation as the deterministic final verification step.
@@ -105,7 +102,6 @@ Expose these to the agent for decisions/iteration during the task.
 
 - [ ] Implement binary-search/minimization over failing test subsets.
 - [ ] Support order-dependent failures.
-- [ ] Support seed-dependent failures.
 - [ ] Return minimized reproducer and pass/fail summary.
 - [ ] Add tests with synthetic minimization cases.
 

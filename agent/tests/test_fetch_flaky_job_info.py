@@ -11,8 +11,8 @@ spec.loader.exec_module(flaky_job)
 
 
 SAMPLE_LOG = """
-2025-01-01T00:00:00.0000000Z ##[group]Run pytest --randomly-seed=12345 tests/test_api.py
-2025-01-01T00:00:00.0000000Z pytest --randomly-seed=12345 tests/test_api.py
+2025-01-01T00:00:00.0000000Z ##[group]Run pytest tests/test_api.py
+2025-01-01T00:00:00.0000000Z pytest tests/test_api.py
 2025-01-01T00:00:00.0000000Z ============================= test session starts ==============================
 2025-01-01T00:00:00.0000000Z collected 2 items
 2025-01-01T00:00:00.0000000Z tests/test_api.py ..F
@@ -43,11 +43,10 @@ SAMPLE_JUNIT = b"""<?xml version="1.0" encoding="utf-8"?>
 
 
 class FlakyJobParserTests(unittest.TestCase):
-    def test_parse_pytest_log_extracts_command_seed_and_failures(self) -> None:
+    def test_parse_pytest_log_extracts_command_and_failures(self) -> None:
         parsed = flaky_job.parse_pytest_log(SAMPLE_LOG)
 
-        self.assertEqual(parsed["command"], "pytest --randomly-seed=12345 tests/test_api.py")
-        self.assertEqual(parsed["seed"], 12345)
+        self.assertEqual(parsed["command"], "pytest tests/test_api.py")
         self.assertIn("tests/test_api.py::test_timezone", parsed["failed_tests"])
 
     def test_parse_junit_documents_extracts_failures_and_errors(self) -> None:

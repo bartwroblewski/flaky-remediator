@@ -52,11 +52,6 @@ GITHUB_LOG_TIMESTAMP_RE = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s?"
 )
 FAILED_LINE_RE = re.compile(r"^\s*(?:FAILED|ERROR)\s+([^\s]+)")
-SEED_PATTERNS = [
-    re.compile(r"--randomly-seed[=\s]+(-?\d+)", re.IGNORECASE),
-    re.compile(r"\brandomly[- ]?seed\b[=:\s]+(-?\d+)", re.IGNORECASE),
-    re.compile(r"\brandom(?:\s+)?seed\b[=:\s]+(-?\d+)", re.IGNORECASE),
-]
 ARTIFACT_NAME_RE = re.compile(r"(junit|pytest|test[-_]?results?|report)", re.IGNORECASE)
 
 
@@ -200,7 +195,6 @@ def extract_pytest_command(lines: list[str]) -> str | None:
 
 def parse_pytest_log(log_text: str) -> dict[str, Any]:
     lines = clean_log_lines(log_text)
-    clean = "\n".join(lines)
 
     failed_tests: list[str] = []
     for line in lines:
@@ -210,20 +204,8 @@ def parse_pytest_log(log_text: str) -> dict[str, Any]:
             if test_name and test_name not in failed_tests:
                 failed_tests.append(test_name)
 
-    seed: int | None = None
-    for pattern in SEED_PATTERNS:
-        for match in pattern.finditer(clean):
-            try:
-                seed = int(match.group(1))
-                break
-            except ValueError:
-                continue
-        if seed is not None:
-            break
-
     return {
         "command": extract_pytest_command(lines),
-        "seed": seed,
         "failed_tests": failed_tests,
     }
 
@@ -359,8 +341,6 @@ def fetch_job_info(
     pytest_info: dict[str, Any] = {}
     if parsed_log["command"]:
         pytest_info["command"] = parsed_log["command"]
-    if parsed_log["seed"] is not None:
-        pytest_info["seed"] = parsed_log["seed"]
     if failed_tests:
         pytest_info["failed_tests"] = failed_tests
 
