@@ -92,11 +92,11 @@ try:
     print_process_output(sync_process)
 
     p = sb.exec(
-        "node",
-        "/opt/agent/dist/index.js",
+        "python3",
+        "/opt/agent/scripts/run_flaky_agent.py",
         json.dumps(agent_payload),
-        timeout=240,
-        # stderr=modal.stream_type.StreamType.STDOUT,
+        timeout=600,
+        stderr=modal.stream_type.StreamType.STDOUT,
     )
     print_process_output(p)
 finally:

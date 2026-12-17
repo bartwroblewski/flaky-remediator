@@ -15,7 +15,7 @@ All commands/tools should return compact, structured JSON by default, support no
 - `GH_TOKEN` is assumed to be present in the environment (for example via `sandbox/.env` / Modal Secret). The deterministic job step reads it directly.
 - The agent receives a JSON payload with `job_id` and optional `repo`: `{"job_id":"140171144437","repo":"OWNER/REPO"}`. The prompt is hardcoded as the flaky-remediator system prompt.
 - The job ID is passed as a command-line argument to the Python deterministic step; it is not read from an environment variable.
-- The Python step prints compact JSON directly and injects it into the agent context. No context-directory files are required; `--pretty` and `--output PATH` are available for standalone debugging.
+- The deterministic Python steps are run by `agent/scripts/run_flaky_agent.py` and the combined JSON is passed to the Node agent as part of its payload/context. No context-directory files are required.
 - For standalone execution, `--repo` overrides repository detection; otherwise `GITHUB_REPOSITORY` or the git `origin` remote is used.
 
 ## Shared foundations
@@ -35,7 +35,7 @@ These should be wired into the runner/orchestrator explicitly.
 
 ### Pre-agent: fetch flaky job info — implemented
 
-Implemented in `agent/scripts/fetch_flaky_job_info.py`, hooked into the Pi `before_agent_start` lifecycle via an inline extension in `agent/src/index.ts`, and driven by the agent's JSON payload (`job_id`, optional `repo`).
+Implemented in `agent/scripts/fetch_flaky_job_info.py` and invoked by the external Python launcher `agent/scripts/run_flaky_agent.py` before the Node/Pi agent starts.
 
 - [x] Resolve job ID to run, repository, branch, SHA, and URL.
 - [x] Fetch job logs and relevant artifacts.
@@ -47,7 +47,7 @@ Implemented in `agent/scripts/fetch_flaky_job_info.py`, hooked into the Pi `befo
 
 ### Pre-agent: prepare target repo — implemented
 
-Implemented in `agent/scripts/prepare_target_repo.py` and run by the Pi `before_agent_start` extension after `fetch_flaky_job_info.py` and before reproduction. It assumes the target image/workdir already contains the target repo checkout and commit locally, performs no network/GitHub access, checks out the passed-in SHA detached, and verifies `HEAD == job.sha`. Dependency-change checks are intentionally out of scope.
+Implemented in `agent/scripts/prepare_target_repo.py` and run by the external Python launcher after `fetch_flaky_job_info.py` and before reproduction. It assumes the target image/workdir already contains the target repo checkout and commit locally, performs no network/GitHub access, checks out the passed-in SHA detached, and verifies `HEAD == job.sha`. Dependency-change checks are intentionally out of scope.
 
 - [x] Require the target workdir to already be a git repository checkout.
 - [x] Locally check out the passed-in job SHA with no fetch/network access.
@@ -56,7 +56,7 @@ Implemented in `agent/scripts/prepare_target_repo.py` and run by the Pi `before_
 
 ### Pre-agent baseline: reproduction — implemented
 
-Implemented in `agent/scripts/reproduce_flaky_test.py` and run by the Pi `before_agent_start` extension after `fetch_flaky_job_info.py`. It consumes the fetched job JSON and returns compact baseline reproduction JSON.
+Implemented in `agent/scripts/reproduce_flaky_test.py` and run by the external Python launcher after workspace preparation. It consumes the fetched job JSON and returns compact baseline reproduction JSON.
 
 - [x] Replay the exact failing pytest command locally using a shared core implementation (no SHA/branch handling; workspace checkout is a separate step).
 - [x] Record compact pass/fail summary as baseline context.
