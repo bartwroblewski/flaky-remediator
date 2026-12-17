@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Deterministic baseline reproduction of a fetched flaky GitHub job.
+"""Reproduce a fetched flaky GitHub job locally.
 
 Runs the pytest command from the job info in the current working directory and
-returns a compact pass/fail summary. Intended to run after
-fetch_flaky_job_info.py and before agent inference, but it can also be executed
-standalone for testing.
+returns a compact pass/fail summary. This backs the Pi agent tool
+`flaky_reproduce`, and can also be executed standalone for testing.
 
 Standalone usage:
 
@@ -49,8 +48,9 @@ DEFAULT_TIMEOUT_SECONDS = 120
 def build_local_command(
     job_info: dict[str, Any],
     junit_path: Path | None = None,
+    command_override: str | None = None,
 ) -> list[str]:
-    raw_command = ((job_info.get("pytest") or {}).get("command") or "").strip()
+    raw_command = (command_override or ((job_info.get("pytest") or {}).get("command") or "")).strip()
     if not raw_command:
         raise ValueError("job info does not contain pytest.command")
 
@@ -82,11 +82,17 @@ def reproduce_job(
     job_info: dict[str, Any],
     workdir: Path,
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
+    command_override: str | None = None,
+    include_output: bool = False,
 ) -> dict[str, Any]:
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="flaky-repro-") as temp_dir:
         junit_path = Path(temp_dir) / "report.xml"
-        command = build_local_command(job_info, junit_path=junit_path)
+        command = build_local_command(
+            job_info,
+            junit_path=junit_path,
+            command_override=command_override,
+        )
         timed_out = False
         exit_code: int | None = None
         output = ""
@@ -149,6 +155,8 @@ def reproduce_job(
         }
         if failed_tests:
             result["failed_tests"] = failed_tests
+        if include_output and output.strip():
+            result["output"] = job_info_tools.truncate(output.strip(), 2000)
         return result
 
 
@@ -171,6 +179,22 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         type=int,
         default=DEFAULT_TIMEOUT_SECONDS,
         help=f"Command timeout in seconds (default: {DEFAULT_TIMEOUT_SECONDS})",
+    )
+    parser.add_argument(
+        "--repeat",
+        type=int,
+        default=1,
+        help="Number of times to run the command (default: 1)",
+    )
+    parser.add_argument(
+        "--command",
+        default=None,
+        help="Override the pytest command from job info",
+    )
+    parser.add_argument(
+        "--include-output",
+        action="store_true",
+        help="Include truncated command output in the result",
     )
     parser.add_argument(
         "--pretty",
@@ -200,8 +224,33 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Workdir does not exist: {workdir}", file=sys.stderr)
         return 1
 
+    if args.repeat < 1 or args.repeat > 50:
+        print("--repeat must be between 1 and 50", file=sys.stderr)
+        return 2
+
     try:
-        result = reproduce_job(job_info, workdir=workdir, timeout_seconds=args.timeout)
+        runs = [
+            reproduce_job(
+                job_info,
+                workdir=workdir,
+                timeout_seconds=args.timeout,
+                command_override=args.command,
+                include_output=args.include_output,
+            )
+            for _ in range(args.repeat)
+        ]
+        if len(runs) == 1:
+            result = runs[0]
+        else:
+            failed_runs = [run for run in runs if run.get("reproduced")]
+            result = {
+                "reproduced": bool(failed_runs),
+                "runs": len(runs),
+                "failed_runs": len(failed_runs),
+                "duration_ms": sum(int(run.get("duration_ms", 0)) for run in runs),
+            }
+            if failed_runs:
+                result["first_failure"] = failed_runs[0]
     except Exception as exc:
         print(str(exc), file=sys.stderr)
         return 1

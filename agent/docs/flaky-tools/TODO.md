@@ -47,21 +47,12 @@ Implemented in `agent/scripts/fetch_flaky_job_info.py` and invoked by the extern
 
 ### Pre-agent: prepare target repo — implemented
 
-Implemented in `agent/scripts/prepare_target_repo.py` and run by the external Python launcher after `fetch_flaky_job_info.py` and before reproduction. It assumes the target image/workdir already contains the target repo checkout and commit locally, performs no network/GitHub access, checks out the passed-in SHA detached, and verifies `HEAD == job.sha`. Dependency-change checks are intentionally out of scope.
+Implemented in `agent/scripts/prepare_target_repo.py` and run by the external Python launcher after `fetch_flaky_job_info.py`. It assumes the target image/workdir already contains the target repo checkout and commit locally, performs no network/GitHub access, checks out the passed-in SHA detached, and verifies `HEAD == job.sha`. Dependency-change checks are intentionally out of scope.
 
 - [x] Require the target workdir to already be a git repository checkout.
 - [x] Locally check out the passed-in job SHA with no fetch/network access.
 - [x] Verify `HEAD` matches the job SHA and emit compact JSON.
 - [x] Add test with a local git repository and stale/dirty pre-existing workdir files.
-
-### Pre-agent baseline: reproduction — implemented
-
-Implemented in `agent/scripts/reproduce_flaky_test.py` and run by the external Python launcher after workspace preparation. It consumes the fetched job JSON and returns compact baseline reproduction JSON.
-
-- [x] Replay the exact failing pytest command locally using a shared core implementation (no SHA/branch handling; workspace checkout is a separate step).
-- [x] Record compact pass/fail summary as baseline context.
-- [x] Add tests for pass, fail, and missing-command cases.
-- [x] Keep bisect as a separate agent tool/exploratory step; baseline reproduction only answers whether the recorded command reproduces locally.
 
 ### Post-agent: final `flaky verify`
 
@@ -86,13 +77,15 @@ Implemented in `agent/scripts/reproduce_flaky_test.py` and run by the external P
 
 Expose these to the agent for decisions/iteration during the task.
 
-### `flaky reproduce <job_id>`
+### `flaky_reproduce` — implemented tool
 
-- [ ] Replay the exact failing command locally.
-- [ ] Run forward and reverse deterministic orders.
-- [ ] Return compact pass/fail summary.
-- [ ] Keep full pytest output behind an explicit verbose flag.
-- [ ] Reuse the same core implementation as the deterministic baseline step.
+Implemented as a Pi tool in `agent/src/index.ts` backed by `agent/scripts/reproduce_flaky_test.py`. Reproduction is an agent tool (not a deterministic pre-agent step) because it is exploratory and flaky failures may need repeated/iterative runs.
+
+- [x] Replay the failing pytest command from the preloaded job info.
+- [x] Support `repeat` for repeated runs (1-50) with aggregated summary.
+- [x] Support `command` override and `include_output` for truncated failure output.
+- [x] Return compact JSON by default.
+- [x] Keep standalone CLI support via `reproduce_flaky_test.py`.
 
 ### `flaky verify`
 

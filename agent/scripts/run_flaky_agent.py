@@ -10,8 +10,9 @@ It then:
 
   1. Runs fetch_flaky_job_info.py to build job context.
   2. Runs prepare_target_repo.py to check out the job SHA locally.
-  3. Runs reproduce_flaky_test.py to run the baseline reproduction.
-  4. Invokes the Node agent with the combined deterministic context.
+  3. Invokes the Node agent with the combined deterministic context.
+
+The agent can run reproductions itself via the `flaky_reproduce` tool.
 
 Standalone usage from the target repo checkout:
 
@@ -33,7 +34,6 @@ AGENT_ENTRY = AGENT_DIR / "dist" / "index.js"
 
 FETCH_SCRIPT = SCRIPT_DIR / "fetch_flaky_job_info.py"
 PREPARE_SCRIPT = SCRIPT_DIR / "prepare_target_repo.py"
-REPRODUCE_SCRIPT = SCRIPT_DIR / "reproduce_flaky_test.py"
 
 
 def run_step(
@@ -70,11 +70,6 @@ def run_agent(payload: dict[str, Any]) -> int:
         [],
         input_text=json.dumps(job_info),
     )
-    reproduction = run_step(
-        REPRODUCE_SCRIPT,
-        [],
-        input_text=json.dumps(job_info),
-    )
 
     final_payload = {
         "job_id": payload["job_id"],
@@ -82,7 +77,6 @@ def run_agent(payload: dict[str, Any]) -> int:
         "context": {
             "job_info": job_info,
             "workspace": workspace,
-            "reproduction": reproduction,
         },
     }
 

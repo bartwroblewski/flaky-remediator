@@ -40,7 +40,7 @@ try:
         "bash",
         "-lc",
         (
-            "set -euxo pipefail; "
+            "set -euo pipefail; "
             f"TARGET_REPO_DIR={TARGET_REPO_DIR}; "
             f"TARGET_REPO_URL={target_repo_url}; "
             "if [ -n \"${GH_TOKEN:-}\" ]; then "
@@ -78,7 +78,7 @@ try:
         "bash",
         "-lc",
         (
-            "set -euxo pipefail; "
+            "set -euo pipefail; "
             f"rm -rf {AGENT_REPO_DIR}; "
             f"git clone --depth 1 {AGENT_REPO_URL} {AGENT_REPO_DIR}; "
             f"cp -a {AGENT_REPO_DIR}/agent/. /opt/agent/; "

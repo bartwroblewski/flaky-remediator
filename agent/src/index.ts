@@ -4,7 +4,10 @@ import {
   getAgentDir,
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { Type } from "typebox";
 import { createAgentEnvironment } from "./settings.js";
 
 export interface AgentPayload {
@@ -15,6 +18,7 @@ export interface AgentPayload {
 
 export interface RunAgentOptions {
   cwd?: string;
+  payload?: AgentPayload;
 }
 
 const FLAKY_REMEDIATOR_SYSTEM_PROMPT = `You are flaky-remediator, an autonomous specialist agent for diagnosing and fixing flaky tests.
@@ -23,6 +27,107 @@ You work inside the target repository in the current working directory. Use the 
 
 const FLAKY_REMEDIATOR_TASK_PROMPT =
   "Investigate and fix the flaky test failure described in the preloaded GitHub job context.";
+
+const FLAKY_REPRODUCE_SCRIPT_PATH = fileURLToPath(
+  new URL("../scripts/reproduce_flaky_test.py", import.meta.url)
+);
+
+function getPreloadedJobInfo(payload: AgentPayload): Record<string, unknown> | null {
+  const context = payload.context;
+  if (!context || typeof context !== "object" || Array.isArray(context)) {
+    return null;
+  }
+  const jobInfo = (context as Record<string, unknown>).job_info;
+  if (!jobInfo || typeof jobInfo !== "object" || Array.isArray(jobInfo)) {
+    return null;
+  }
+  return jobInfo as Record<string, unknown>;
+}
+
+function errorToolResult(message: string, details: Record<string, unknown> = {}) {
+  return {
+    content: [{ type: "text" as const, text: message }],
+    details: { error: message, ...details },
+    isError: true,
+  };
+}
+
+function createFlakyToolsExtension(payload: AgentPayload) {
+  return (pi: ExtensionAPI) => {
+    pi.registerTool({
+      name: "flaky_reproduce",
+      label: "Reproduce flaky test",
+      description:
+        "Run the target repository's pytest reproduction command from the preloaded job info. Returns compact JSON. Set repeat > 1 to check flakiness across multiple runs, command to override the pytest command, and include_output to include truncated test output.",
+      promptSnippet: "Reproduce the flaky test locally with compact results",
+      parameters: Type.Object({
+        repeat: Type.Optional(
+          Type.Number({ description: "Number of runs (1-50, default 1)" })
+        ),
+        command: Type.Optional(
+          Type.String({ description: "Override the pytest command from job info" })
+        ),
+        include_output: Type.Optional(
+          Type.Boolean({ description: "Include truncated command output in the result" })
+        ),
+        timeout_seconds: Type.Optional(
+          Type.Number({ description: "Timeout per run in seconds (default 120)" })
+        ),
+      }),
+      async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+        const jobInfo = getPreloadedJobInfo(payload);
+        if (!jobInfo) {
+          return errorToolResult("No preloaded job info available for reproduction.");
+        }
+
+        const repeat = Math.min(Math.max(Math.trunc(params.repeat ?? 1), 1), 50);
+        const timeoutSeconds = Math.min(
+          Math.max(Math.trunc(params.timeout_seconds ?? 120), 1),
+          3600
+        );
+        const args = [FLAKY_REPRODUCE_SCRIPT_PATH];
+        if (repeat !== 1) args.push("--repeat", String(repeat));
+        if (params.command) args.push("--command", params.command);
+        if (params.include_output) args.push("--include-output");
+        args.push("--timeout", String(timeoutSeconds));
+
+        const result = spawnSync("python3", args, {
+          cwd: ctx.cwd || process.cwd(),
+          env: process.env,
+          input: JSON.stringify(jobInfo),
+          encoding: "utf8",
+          timeout: (timeoutSeconds * repeat + 10) * 1000,
+          maxBuffer: 10 * 1024 * 1024,
+        });
+
+        if (result.error) {
+          return errorToolResult(
+            `flaky_reproduce failed: ${result.error.message}`
+          );
+        }
+        const stdout = (result.stdout || "").trim();
+        if (result.status !== 0) {
+          const detail = (result.stderr || stdout || "unknown error").trim();
+          return errorToolResult(`flaky_reproduce failed: ${detail}`);
+        }
+
+        let details: Record<string, unknown> = {};
+        try {
+          const parsed = JSON.parse(stdout);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            details = parsed as Record<string, unknown>;
+          }
+        } catch {
+          // Return raw output as text below.
+        }
+        return {
+          content: [{ type: "text" as const, text: stdout || "{}" }],
+          details,
+        };
+      },
+    });
+  };
+}
 
 function parseAgentPayload(raw: string): AgentPayload {
   let parsed: unknown;
@@ -83,6 +188,9 @@ export async function runAgent(
     settingsManager,
     noExtensions: true,
     systemPrompt: FLAKY_REMEDIATOR_SYSTEM_PROMPT,
+    extensionFactories: options.payload
+      ? [createFlakyToolsExtension(options.payload)]
+      : [],
   });
   await resourceLoader.reload();
 
@@ -244,7 +352,7 @@ async function main(): Promise<void> {
   }
 
   const payload = parseAgentPayload(rawPayload);
-  await runAgent(buildTaskPrompt(payload));
+  await runAgent(buildTaskPrompt(payload), { payload });
 }
 
 const isEntrypoint =
