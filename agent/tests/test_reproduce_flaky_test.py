@@ -40,6 +40,42 @@ class ReproduceFlakyTestTests(unittest.TestCase):
         )
         self.assertEqual(command, ["pytest", "-q", "tests/test_api.py"])
 
+
+    def test_with_seed_appends_or_replaces_seed_option(self) -> None:
+        self.assertEqual(
+            reproduce_flaky_test.with_seed(["pytest", "-q"], 123),
+            ["pytest", "-q", "--randomly-seed=123"],
+        )
+        self.assertEqual(
+            reproduce_flaky_test.with_seed(
+                ["pytest", "--randomly-seed=1", "-q"], 123
+            ),
+            ["pytest", "--randomly-seed=123", "-q"],
+        )
+
+    def test_extract_seed_from_output(self) -> None:
+        output = "Using --randomly-seed=1428126891\n1 failed"
+        self.assertEqual(reproduce_flaky_test.extract_seed(output), 1428126891)
+
+    def test_order_test_ids_modes(self) -> None:
+        tests = ["a", "b", "c"]
+        self.assertEqual(
+            reproduce_flaky_test.order_test_ids(tests, "default", ["b"]),
+            ["a", "b", "c"],
+        )
+        self.assertEqual(
+            reproduce_flaky_test.order_test_ids(tests, "reverse", ["b"]),
+            ["c", "b", "a"],
+        )
+        self.assertEqual(
+            reproduce_flaky_test.order_test_ids(tests, "failed-first", ["b"]),
+            ["b", "a", "c"],
+        )
+        self.assertEqual(
+            reproduce_flaky_test.order_test_ids(tests, "failed-last", ["b"]),
+            ["a", "c", "b"],
+        )
+
     def test_reproduce_job_detects_nonzero_exit_and_failed_test(self) -> None:
         code = "print('FAILED tests/test_api.py::test_timezone'); raise SystemExit(1)"
         job_info = {

@@ -15,6 +15,12 @@ Standalone usage:
   cd /path/to/target-repo
   python3 /path/to/reproduce_flaky_test.py --job-info /tmp/job-info.json --pretty
 
+  # Run a fixed order strategy or fixed seeds:
+  python3 /path/to/reproduce_flaky_test.py --job-info /tmp/job-info.json \
+      --order reverse --repeat 3 --pretty
+  python3 /path/to/reproduce_flaky_test.py --job-info /tmp/job-info.json \
+      --seeds 1,2,3 --pretty
+
   # Or pipe job info on stdin:
   cat /tmp/job-info.json | python3 /path/to/reproduce_flaky_test.py
 
@@ -28,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shlex
 import subprocess
 import sys
@@ -43,6 +50,22 @@ if str(SCRIPT_DIR) not in sys.path:
 import fetch_flaky_job_info as job_info_tools  # noqa: E402
 
 DEFAULT_TIMEOUT_SECONDS = 120
+ORDER_MODES = {"default", "reverse", "failed-first", "failed-last"}
+SEED_RE = re.compile(r"--randomly-seed[=\s]+(-?\d+)")
+VALUE_OPTIONS = {
+    "-k",
+    "-m",
+    "-c",
+    "-o",
+    "-p",
+    "--rootdir",
+    "--confcutdir",
+    "--maxfail",
+    "--tb",
+    "--capture",
+    "--ignore",
+    "--deselect",
+}
 
 
 def build_local_command(
@@ -50,7 +73,9 @@ def build_local_command(
     junit_path: Path | None = None,
     command_override: str | None = None,
 ) -> list[str]:
-    raw_command = (command_override or ((job_info.get("pytest") or {}).get("command") or "")).strip()
+    raw_command = (
+        command_override or ((job_info.get("pytest") or {}).get("command") or "")
+    ).strip()
     if not raw_command:
         raise ValueError("job info does not contain pytest.command")
 
@@ -78,12 +103,165 @@ def build_local_command(
     return rebuilt
 
 
+def with_seed(argv: list[str], seed: int) -> list[str]:
+    rebuilt: list[str] = []
+    replaced = False
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg.startswith("--randomly-seed="):
+            if not replaced:
+                rebuilt.append(f"--randomly-seed={seed}")
+                replaced = True
+            index += 1
+            continue
+        if arg == "--randomly-seed" and index + 1 < len(argv):
+            if not replaced:
+                rebuilt.append(f"--randomly-seed={seed}")
+                replaced = True
+            index += 2
+            continue
+        rebuilt.append(arg)
+        index += 1
+    if not replaced:
+        rebuilt.append(f"--randomly-seed={seed}")
+    return rebuilt
+
+
+def extract_seed(output: str) -> int | None:
+    matches = SEED_RE.findall(output or "")
+    if not matches:
+        return None
+    try:
+        return int(matches[-1])
+    except ValueError:
+        return None
+
+
+def build_pytest_base(
+    job_info: dict[str, Any],
+    command_override: str | None = None,
+) -> list[str]:
+    raw_command = (
+        command_override or ((job_info.get("pytest") or {}).get("command") or "")
+    ).strip()
+    if not raw_command:
+        raise ValueError("job info does not contain pytest.command")
+
+    argv = shlex.split(raw_command)
+    pytest_index = next(
+        (i for i, token in enumerate(argv) if token == "pytest" or token.endswith("/pytest")),
+        None,
+    )
+    if pytest_index is None:
+        raise ValueError(f"could not find pytest executable in command: {raw_command}")
+
+    prefix = argv[: pytest_index + 1]
+    rest = argv[pytest_index + 1 :]
+    options: list[str] = []
+    index = 0
+    while index < len(rest):
+        arg = rest[index]
+        if arg.startswith("--junitxml="):
+            index += 1
+            continue
+        if arg == "--junitxml":
+            index += 2
+            continue
+        if arg.startswith("-"):
+            options.append(arg)
+            if arg in VALUE_OPTIONS and index + 1 < len(rest):
+                options.append(rest[index + 1])
+                index += 2
+                continue
+            index += 1
+            continue
+        # Drop positional test paths; explicit test lists are supplied separately.
+        index += 1
+    return prefix + options
+
+
+def collect_tests(
+    job_info: dict[str, Any],
+    workdir: Path,
+    timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
+    command_override: str | None = None,
+) -> list[str]:
+    base = build_pytest_base(job_info, command_override=command_override)
+    command = [*base, "--collect-only", "-q", "-p", "no:randomly"]
+    process = subprocess.run(
+        command,
+        cwd=str(workdir),
+        capture_output=True,
+        text=True,
+        timeout=timeout_seconds,
+        check=False,
+    )
+    output = (process.stdout or "") + "\n" + (process.stderr or "")
+    if process.returncode not in (0, 5):
+        raise RuntimeError(
+            f"pytest collection failed ({process.returncode}): {output.strip()[:1000]}"
+        )
+
+    tests: list[str] = []
+    for line in job_info_tools.clean_log_lines(output):
+        stripped = line.strip()
+        if not stripped or "::" not in stripped:
+            continue
+        if stripped.startswith(("=", "-", "ERROR", "WARNING")):
+            continue
+        if stripped not in tests:
+            tests.append(stripped)
+    if not tests:
+        raise RuntimeError("pytest collection returned no tests")
+    return tests
+
+
+def order_test_ids(tests: list[str], order: str, failed_tests: list[str]) -> list[str]:
+    if order == "default":
+        return list(tests)
+    if order == "reverse":
+        return list(reversed(tests))
+    if order in {"failed-first", "failed-last"}:
+        failed_set = set(failed_tests)
+        failed = [test for test in tests if test in failed_set]
+        others = [test for test in tests if test not in failed_set]
+        return (failed + others) if order == "failed-first" else (others + failed)
+    raise ValueError(f"unsupported order mode: {order}")
+
+
+def reproduce_ordered_tests(
+    job_info: dict[str, Any],
+    workdir: Path,
+    ordered_tests: list[str],
+    timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
+    include_output: bool = False,
+    order_label: str | None = None,
+) -> dict[str, Any]:
+    base = build_pytest_base(job_info)
+    command_override = shlex.join(
+        [*base, "-p", "no:randomly", *ordered_tests]
+    )
+    result = reproduce_job(
+        job_info,
+        workdir=workdir,
+        timeout_seconds=timeout_seconds,
+        command_override=command_override,
+        include_output=include_output,
+    )
+    result["test_count"] = len(ordered_tests)
+    if order_label:
+        result["order"] = order_label
+    return result
+
+
 def reproduce_job(
     job_info: dict[str, Any],
     workdir: Path,
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
     command_override: str | None = None,
     include_output: bool = False,
+    seed: int | None = None,
 ) -> dict[str, Any]:
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="flaky-repro-") as temp_dir:
@@ -93,6 +271,9 @@ def reproduce_job(
             junit_path=junit_path,
             command_override=command_override,
         )
+        if seed is not None:
+            command = with_seed(command, seed)
+
         timed_out = False
         exit_code: int | None = None
         output = ""
@@ -153,6 +334,9 @@ def reproduce_job(
             "exit_code": exit_code,
             "duration_ms": duration_ms,
         }
+        observed_seed = seed if seed is not None else extract_seed(output)
+        if observed_seed is not None:
+            result["seed"] = observed_seed
         if failed_tests:
             result["failed_tests"] = failed_tests
         if include_output and output.strip():
@@ -162,7 +346,7 @@ def reproduce_job(
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Run the local baseline reproduction from fetched flaky job info."
+        description="Reproduce the fetched flaky job locally."
     )
     parser.add_argument(
         "--job-info",
@@ -192,6 +376,17 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="Override the pytest command from job info",
     )
     parser.add_argument(
+        "--order",
+        choices=sorted(ORDER_MODES),
+        default=None,
+        help="Run collected tests in a deterministic order with pytest-randomly disabled",
+    )
+    parser.add_argument(
+        "--seeds",
+        default=None,
+        help="Comma-separated pytest-randomly seeds to run (e.g. 1,2,3)",
+    )
+    parser.add_argument(
         "--include-output",
         action="store_true",
         help="Include truncated command output in the result",
@@ -202,6 +397,44 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="Pretty-print JSON output",
     )
     return parser.parse_args(argv)
+
+
+def parse_seeds(raw: str) -> list[int]:
+    seeds: list[int] = []
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            seeds.append(int(part))
+        except ValueError as exc:
+            raise ValueError(f"invalid seed: {part}") from exc
+    if not seeds:
+        raise ValueError("--seeds must contain at least one integer seed")
+    return seeds
+
+
+def aggregate_runs(runs: list[dict[str, Any]]) -> dict[str, Any]:
+    if len(runs) == 1:
+        return runs[0]
+
+    failed_runs = [run for run in runs if run.get("reproduced")]
+    result: dict[str, Any] = {
+        "reproduced": bool(failed_runs),
+        "runs": len(runs),
+        "failed_runs": len(failed_runs),
+        "duration_ms": sum(int(run.get("duration_ms", 0)) for run in runs),
+    }
+    seeds = [run["seed"] for run in runs if "seed" in run]
+    if seeds:
+        result["seeds"] = seeds
+    if "order" in runs[0]:
+        result["order"] = runs[0]["order"]
+    if "test_count" in runs[0]:
+        result["test_count"] = runs[0]["test_count"]
+    if failed_runs:
+        result["first_failure"] = failed_runs[0]
+    return result
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -227,30 +460,60 @@ def main(argv: list[str] | None = None) -> int:
     if args.repeat < 1 or args.repeat > 50:
         print("--repeat must be between 1 and 50", file=sys.stderr)
         return 2
+    if args.order and args.seeds:
+        print("--order and --seeds cannot be used together", file=sys.stderr)
+        return 2
 
     try:
-        runs = [
-            reproduce_job(
+        seeds = parse_seeds(args.seeds) if args.seeds else None
+        runs: list[dict[str, Any]] = []
+
+        if args.order:
+            tests = collect_tests(
                 job_info,
                 workdir=workdir,
                 timeout_seconds=args.timeout,
                 command_override=args.command,
-                include_output=args.include_output,
             )
-            for _ in range(args.repeat)
-        ]
-        if len(runs) == 1:
-            result = runs[0]
+            failed_tests = list((job_info.get("pytest") or {}).get("failed_tests") or [])
+            ordered = order_test_ids(tests, args.order, failed_tests)
+            for _ in range(args.repeat):
+                runs.append(
+                    reproduce_ordered_tests(
+                        job_info,
+                        workdir=workdir,
+                        ordered_tests=ordered,
+                        timeout_seconds=args.timeout,
+                        include_output=args.include_output,
+                        order_label=args.order,
+                    )
+                )
+        elif seeds:
+            for seed in seeds:
+                for _ in range(args.repeat):
+                    runs.append(
+                        reproduce_job(
+                            job_info,
+                            workdir=workdir,
+                            timeout_seconds=args.timeout,
+                            command_override=args.command,
+                            include_output=args.include_output,
+                            seed=seed,
+                        )
+                    )
         else:
-            failed_runs = [run for run in runs if run.get("reproduced")]
-            result = {
-                "reproduced": bool(failed_runs),
-                "runs": len(runs),
-                "failed_runs": len(failed_runs),
-                "duration_ms": sum(int(run.get("duration_ms", 0)) for run in runs),
-            }
-            if failed_runs:
-                result["first_failure"] = failed_runs[0]
+            for _ in range(args.repeat):
+                runs.append(
+                    reproduce_job(
+                        job_info,
+                        workdir=workdir,
+                        timeout_seconds=args.timeout,
+                        command_override=args.command,
+                        include_output=args.include_output,
+                    )
+                )
+
+        result = aggregate_runs(runs)
     except Exception as exc:
         print(str(exc), file=sys.stderr)
         return 1

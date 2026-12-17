@@ -83,6 +83,8 @@ Implemented as a Pi tool in `agent/src/index.ts` backed by `agent/scripts/reprod
 
 - [x] Replay the failing pytest command from the preloaded job info.
 - [x] Support `repeat` for repeated runs (1-50) with aggregated summary.
+- [x] Support `seeds` for fixed pytest-randomly seeds and expose observed seeds in output.
+- [x] Support deterministic `order` strategies (`default`, `reverse`, `failed-first`, `failed-last`) with pytest-randomly disabled and expose order/test count.
 - [x] Support `command` override and `include_output` for truncated failure output.
 - [x] Return compact JSON by default.
 - [x] Keep standalone CLI support via `reproduce_flaky_test.py`.
@@ -103,12 +105,15 @@ Implemented as a Pi tool in `agent/src/index.ts` backed by `agent/scripts/reprod
 - [ ] Cache lookups within the session.
 - [ ] Add tests for history aggregation and score calculation.
 
-### `flaky bisect`
+### `flaky_bisect` — implemented tool
 
-- [ ] Implement binary-search/minimization over failing test subsets.
-- [ ] Support order-dependent failures.
-- [ ] Return minimized reproducer and pass/fail summary.
-- [ ] Add tests with synthetic minimization cases.
+Implemented as a Pi tool in `agent/src/index.ts` backed by `agent/scripts/bisect_flaky_test.py`.
+
+- [x] Collect tests and try deterministic full-suite default/reverse orders with pytest-randomly disabled.
+- [x] Probe direct candidate→target pairs when full orders do not fail.
+- [x] Delta-debug/minimize the failing ordered subset to a toxic combination.
+- [x] Support target selection, evaluation budget, timeout, and reverse-order confirmation.
+- [x] Add synthetic minimization tests.
 
 ### `flaky scan-isolation`
 

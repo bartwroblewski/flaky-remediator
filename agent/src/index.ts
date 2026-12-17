@@ -31,6 +31,9 @@ const FLAKY_REMEDIATOR_TASK_PROMPT =
 const FLAKY_REPRODUCE_SCRIPT_PATH = fileURLToPath(
   new URL("../scripts/reproduce_flaky_test.py", import.meta.url)
 );
+const FLAKY_BISECT_SCRIPT_PATH = fileURLToPath(
+  new URL("../scripts/bisect_flaky_test.py", import.meta.url)
+);
 
 function getPreloadedJobInfo(payload: AgentPayload): Record<string, unknown> | null {
   const context = payload.context;
@@ -58,11 +61,23 @@ function createFlakyToolsExtension(payload: AgentPayload) {
       name: "flaky_reproduce",
       label: "Reproduce flaky test",
       description:
-        "Run the target repository's pytest reproduction command from the preloaded job info. Returns compact JSON. Set repeat > 1 to check flakiness across multiple runs, command to override the pytest command, and include_output to include truncated test output.",
+        "Run the target repository's pytest reproduction command from the preloaded job info. Returns compact JSON. Set repeat > 1 to check flakiness across runs, seeds to run fixed pytest-randomly seeds, order to run collected tests in a deterministic order (default/reverse/failed-first/failed-last), command to override the pytest command, and include_output to include truncated test output. Do not combine seeds and order.",
       promptSnippet: "Reproduce the flaky test locally with compact results",
       parameters: Type.Object({
         repeat: Type.Optional(
           Type.Number({ description: "Number of runs (1-50, default 1)" })
+        ),
+        seeds: Type.Optional(
+          Type.Array(
+            Type.Number(),
+            { description: "Fixed pytest-randomly seeds to run (do not combine with order)" }
+          )
+        ),
+        order: Type.Optional(
+          Type.String({
+            description:
+              "Deterministic collected-test order: default, reverse, failed-first, or failed-last (do not combine with seeds)",
+          })
         ),
         command: Type.Optional(
           Type.String({ description: "Override the pytest command from job info" })
@@ -85,18 +100,24 @@ function createFlakyToolsExtension(payload: AgentPayload) {
           Math.max(Math.trunc(params.timeout_seconds ?? 120), 1),
           3600
         );
+        const seeds = params.seeds ?? [];
         const args = [FLAKY_REPRODUCE_SCRIPT_PATH];
         if (repeat !== 1) args.push("--repeat", String(repeat));
+        if (seeds.length > 0) {
+          args.push("--seeds", seeds.map((seed) => String(Math.trunc(seed))).join(","));
+        }
+        if (params.order) args.push("--order", params.order);
         if (params.command) args.push("--command", params.command);
         if (params.include_output) args.push("--include-output");
         args.push("--timeout", String(timeoutSeconds));
 
+        const runCount = seeds.length > 0 ? seeds.length * repeat : repeat;
         const result = spawnSync("python3", args, {
           cwd: ctx.cwd || process.cwd(),
           env: process.env,
           input: JSON.stringify(jobInfo),
           encoding: "utf8",
-          timeout: (timeoutSeconds * repeat + 10) * 1000,
+          timeout: (timeoutSeconds * runCount + 10) * 1000,
           maxBuffer: 10 * 1024 * 1024,
         });
 
@@ -109,6 +130,77 @@ function createFlakyToolsExtension(payload: AgentPayload) {
         if (result.status !== 0) {
           const detail = (result.stderr || stdout || "unknown error").trim();
           return errorToolResult(`flaky_reproduce failed: ${detail}`);
+        }
+
+        let details: Record<string, unknown> = {};
+        try {
+          const parsed = JSON.parse(stdout);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            details = parsed as Record<string, unknown>;
+          }
+        } catch {
+          // Return raw output as text below.
+        }
+        return {
+          content: [{ type: "text" as const, text: stdout || "{}" }],
+          details,
+        };
+      },
+    });
+
+    pi.registerTool({
+      name: "flaky_bisect",
+      label: "Bisect flaky test order",
+      description:
+        "Find a minimal toxic test ordering that makes the target failing test fail. Collects tests, tries deterministic full-suite default/reverse orders and direct pair probes with pytest-randomly disabled, then delta-debugs the failing ordered subset. Returns compact JSON including toxic_combination and reverse_order_fails.",
+      promptSnippet:
+        "Find a minimal toxic test ordering that triggers the flaky failure",
+      parameters: Type.Object({
+        target: Type.Optional(
+          Type.String({
+            description:
+              "Target failing pytest node ID (default: first failed test from job info)",
+          })
+        ),
+        max_evals: Type.Optional(
+          Type.Number({ description: "Maximum test invocations (1-500, default 60)" })
+        ),
+        timeout_seconds: Type.Optional(
+          Type.Number({ description: "Timeout per invocation in seconds (default 120)" })
+        ),
+      }),
+      async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+        const jobInfo = getPreloadedJobInfo(payload);
+        if (!jobInfo) {
+          return errorToolResult("No preloaded job info available for bisect.");
+        }
+
+        const maxEvals = Math.min(Math.max(Math.trunc(params.max_evals ?? 60), 1), 500);
+        const timeoutSeconds = Math.min(
+          Math.max(Math.trunc(params.timeout_seconds ?? 120), 1),
+          3600
+        );
+        const args = [FLAKY_BISECT_SCRIPT_PATH];
+        if (params.target) args.push("--target", params.target);
+        args.push("--max-evals", String(maxEvals));
+        args.push("--timeout", String(timeoutSeconds));
+
+        const result = spawnSync("python3", args, {
+          cwd: ctx.cwd || process.cwd(),
+          env: process.env,
+          input: JSON.stringify(jobInfo),
+          encoding: "utf8",
+          timeout: (timeoutSeconds * maxEvals + 10) * 1000,
+          maxBuffer: 10 * 1024 * 1024,
+        });
+
+        if (result.error) {
+          return errorToolResult(`flaky_bisect failed: ${result.error.message}`);
+        }
+        const stdout = (result.stdout || "").trim();
+        if (result.status !== 0) {
+          const detail = (result.stderr || stdout || "unknown error").trim();
+          return errorToolResult(`flaky_bisect failed: ${detail}`);
         }
 
         let details: Record<string, unknown> = {};
