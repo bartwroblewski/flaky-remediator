@@ -15,11 +15,9 @@ Standalone usage:
   cd /path/to/target-repo
   python3 /path/to/reproduce_flaky_test.py --job-info /tmp/job-info.json --pretty
 
-  # Run a fixed order strategy or fixed seeds:
+  # Run a concise matrix of seeds and/or deterministic orders:
   python3 /path/to/reproduce_flaky_test.py --job-info /tmp/job-info.json \
-      --order reverse --repeat 3 --pretty
-  python3 /path/to/reproduce_flaky_test.py --job-info /tmp/job-info.json \
-      --seeds 1,2,3 --pretty
+      --seeds 1,2,3 --orders default,reverse,failed-first --pretty
 
   # Or pipe job info on stdin:
   cat /tmp/job-info.json | python3 /path/to/reproduce_flaky_test.py
@@ -382,6 +380,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="Run collected tests in a deterministic order with pytest-randomly disabled",
     )
     parser.add_argument(
+        "--orders",
+        default=None,
+        help="Comma-separated deterministic order modes for matrix mode",
+    )
+    parser.add_argument(
         "--seeds",
         default=None,
         help="Comma-separated pytest-randomly seeds to run (e.g. 1,2,3)",
@@ -412,6 +415,43 @@ def parse_seeds(raw: str) -> list[int]:
     if not seeds:
         raise ValueError("--seeds must contain at least one integer seed")
     return seeds
+
+
+def parse_orders(raw: str) -> list[str]:
+    orders: list[str] = []
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if part not in ORDER_MODES:
+            raise ValueError(
+                f"invalid order mode '{part}'; expected one of {sorted(ORDER_MODES)}"
+            )
+        if part not in orders:
+            orders.append(part)
+    if not orders:
+        raise ValueError("--orders must contain at least one order mode")
+    return orders
+
+
+def make_matrix_row(
+    result: dict[str, Any],
+    *,
+    seed: int | None = None,
+    order: str | None = None,
+) -> dict[str, Any]:
+    row: dict[str, Any] = {"reproduced": bool(result.get("reproduced"))}
+    if seed is not None:
+        row["seed"] = seed
+    if order is not None:
+        row["order"] = order
+    if result.get("failed_tests"):
+        row["failed_tests"] = result["failed_tests"]
+    if result.get("timed_out"):
+        row["timed_out"] = True
+    if result.get("error"):
+        row["error"] = result["error"]
+    return row
 
 
 def aggregate_runs(runs: list[dict[str, Any]]) -> dict[str, Any]:
@@ -460,39 +500,25 @@ def main(argv: list[str] | None = None) -> int:
     if args.repeat < 1 or args.repeat > 50:
         print("--repeat must be between 1 and 50", file=sys.stderr)
         return 2
-    if args.order and args.seeds:
-        print("--order and --seeds cannot be used together", file=sys.stderr)
-        return 2
-
     try:
         seeds = parse_seeds(args.seeds) if args.seeds else None
-        runs: list[dict[str, Any]] = []
-
+        orders: list[str] = []
         if args.order:
-            tests = collect_tests(
-                job_info,
-                workdir=workdir,
-                timeout_seconds=args.timeout,
-                command_override=args.command,
-            )
-            failed_tests = list((job_info.get("pytest") or {}).get("failed_tests") or [])
-            ordered = order_test_ids(tests, args.order, failed_tests)
-            for _ in range(args.repeat):
-                runs.append(
-                    reproduce_ordered_tests(
-                        job_info,
-                        workdir=workdir,
-                        ordered_tests=ordered,
-                        timeout_seconds=args.timeout,
-                        include_output=args.include_output,
-                        order_label=args.order,
-                    )
-                )
-        elif seeds:
-            for seed in seeds:
-                for _ in range(args.repeat):
-                    runs.append(
-                        reproduce_job(
+            orders.append(args.order)
+        if args.orders:
+            for order in parse_orders(args.orders):
+                if order not in orders:
+                    orders.append(order)
+
+        result: dict[str, Any]
+        if seeds or orders:
+            matrix_rows: list[dict[str, Any]] = []
+            total_duration_ms = 0
+
+            if seeds:
+                for seed in seeds:
+                    for _ in range(args.repeat):
+                        run_result = reproduce_job(
                             job_info,
                             workdir=workdir,
                             timeout_seconds=args.timeout,
@@ -500,20 +526,51 @@ def main(argv: list[str] | None = None) -> int:
                             include_output=args.include_output,
                             seed=seed,
                         )
-                    )
-        else:
-            for _ in range(args.repeat):
-                runs.append(
-                    reproduce_job(
-                        job_info,
-                        workdir=workdir,
-                        timeout_seconds=args.timeout,
-                        command_override=args.command,
-                        include_output=args.include_output,
-                    )
-                )
+                        total_duration_ms += int(run_result.get("duration_ms", 0))
+                        matrix_rows.append(make_matrix_row(run_result, seed=seed))
 
-        result = aggregate_runs(runs)
+            if orders:
+                tests = collect_tests(
+                    job_info,
+                    workdir=workdir,
+                    timeout_seconds=args.timeout,
+                    command_override=args.command,
+                )
+                failed_tests = list((job_info.get("pytest") or {}).get("failed_tests") or [])
+                for order in orders:
+                    ordered = order_test_ids(tests, order, failed_tests)
+                    for _ in range(args.repeat):
+                        run_result = reproduce_ordered_tests(
+                            job_info,
+                            workdir=workdir,
+                            ordered_tests=ordered,
+                            timeout_seconds=args.timeout,
+                            include_output=args.include_output,
+                            order_label=order,
+                        )
+                        total_duration_ms += int(run_result.get("duration_ms", 0))
+                        matrix_rows.append(make_matrix_row(run_result, order=order))
+
+            failed_count = sum(1 for row in matrix_rows if row.get("reproduced"))
+            result = {
+                "reproduced": failed_count > 0,
+                "runs": len(matrix_rows),
+                "failed_runs": failed_count,
+                "duration_ms": total_duration_ms,
+                "matrix": matrix_rows,
+            }
+        else:
+            runs = [
+                reproduce_job(
+                    job_info,
+                    workdir=workdir,
+                    timeout_seconds=args.timeout,
+                    command_override=args.command,
+                    include_output=args.include_output,
+                )
+                for _ in range(args.repeat)
+            ]
+            result = aggregate_runs(runs)
     except Exception as exc:
         print(str(exc), file=sys.stderr)
         return 1

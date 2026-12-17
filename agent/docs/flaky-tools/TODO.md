@@ -84,7 +84,8 @@ Implemented as a Pi tool in `agent/src/index.ts` backed by `agent/scripts/reprod
 - [x] Replay the failing pytest command from the preloaded job info.
 - [x] Support `repeat` for repeated runs (1-50) with aggregated summary.
 - [x] Support `seeds` for fixed pytest-randomly seeds and expose observed seeds in output.
-- [x] Support deterministic `order` strategies (`default`, `reverse`, `failed-first`, `failed-last`) with pytest-randomly disabled and expose order/test count.
+- [x] Support deterministic `order`/`orders` strategies (`default`, `reverse`, `failed-first`, `failed-last`) with pytest-randomly disabled and expose order/test count.
+- [x] Add a concise matrix mode: one call over multiple seeds and/or order modes returns a compact pass/fail `matrix` instead of separate invocations.
 - [x] Support `command` override and `include_output` for truncated failure output.
 - [x] Return compact JSON by default.
 - [x] Keep standalone CLI support via `reproduce_flaky_test.py`.

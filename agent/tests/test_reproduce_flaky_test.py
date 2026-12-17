@@ -76,6 +76,34 @@ class ReproduceFlakyTestTests(unittest.TestCase):
             ["a", "c", "b"],
         )
 
+
+    def test_parse_orders_accepts_unique_valid_modes(self) -> None:
+        self.assertEqual(
+            reproduce_flaky_test.parse_orders("reverse, failed-first,reverse"),
+            ["reverse", "failed-first"],
+        )
+        with self.assertRaises(ValueError):
+            reproduce_flaky_test.parse_orders("bogus")
+
+    def test_make_matrix_row_is_concise(self) -> None:
+        row = reproduce_flaky_test.make_matrix_row(
+            {
+                "reproduced": True,
+                "exit_code": 1,
+                "failed_tests": ["tests/test_bank.py::test_audit_summary"],
+                "duration_ms": 99,
+            },
+            seed=123,
+        )
+        self.assertEqual(
+            row,
+            {
+                "reproduced": True,
+                "seed": 123,
+                "failed_tests": ["tests/test_bank.py::test_audit_summary"],
+            },
+        )
+
     def test_reproduce_job_detects_nonzero_exit_and_failed_test(self) -> None:
         code = "print('FAILED tests/test_api.py::test_timezone'); raise SystemExit(1)"
         job_info = {

@@ -61,7 +61,7 @@ function createFlakyToolsExtension(payload: AgentPayload) {
       name: "flaky_reproduce",
       label: "Reproduce flaky test",
       description:
-        "Run the target repository's pytest reproduction command from the preloaded job info. Returns compact JSON. Set repeat > 1 to check flakiness across runs, seeds to run fixed pytest-randomly seeds, order to run collected tests in a deterministic order (default/reverse/failed-first/failed-last), command to override the pytest command, and include_output to include truncated test output. Do not combine seeds and order.",
+        "Run the target repository's pytest reproduction command from the preloaded job info. Returns compact JSON. Set repeat > 1 to check flakiness across runs, seeds to run fixed pytest-randomly seeds, order/orders to run collected tests in deterministic order(s) (default/reverse/failed-first/failed-last), command to override the pytest command, and include_output to include truncated test output. Supplying seeds and/or orders in one call returns one concise pass/fail matrix over all requested runs.",
       promptSnippet: "Reproduce the flaky test locally with compact results",
       parameters: Type.Object({
         repeat: Type.Optional(
@@ -76,8 +76,17 @@ function createFlakyToolsExtension(payload: AgentPayload) {
         order: Type.Optional(
           Type.String({
             description:
-              "Deterministic collected-test order: default, reverse, failed-first, or failed-last (do not combine with seeds)",
+              "Single deterministic collected-test order: default, reverse, failed-first, or failed-last",
           })
+        ),
+        orders: Type.Optional(
+          Type.Array(
+            Type.String(),
+            {
+              description:
+                "Multiple deterministic order modes for matrix mode: default, reverse, failed-first, failed-last",
+            }
+          )
         ),
         command: Type.Optional(
           Type.String({ description: "Override the pytest command from job info" })
@@ -107,11 +116,19 @@ function createFlakyToolsExtension(payload: AgentPayload) {
           args.push("--seeds", seeds.map((seed) => String(Math.trunc(seed))).join(","));
         }
         if (params.order) args.push("--order", params.order);
+        if (params.orders && params.orders.length > 0) {
+          args.push("--orders", params.orders.join(","));
+        }
         if (params.command) args.push("--command", params.command);
         if (params.include_output) args.push("--include-output");
         args.push("--timeout", String(timeoutSeconds));
 
-        const runCount = seeds.length > 0 ? seeds.length * repeat : repeat;
+        const orderCount =
+          (params.orders?.length ?? 0) + (params.order ? 1 : 0);
+        const matrixRuns =
+          (seeds.length > 0 ? seeds.length * repeat : 0) +
+          (orderCount > 0 ? orderCount * repeat : 0);
+        const runCount = matrixRuns > 0 ? matrixRuns : repeat;
         const result = spawnSync("python3", args, {
           cwd: ctx.cwd || process.cwd(),
           env: process.env,
