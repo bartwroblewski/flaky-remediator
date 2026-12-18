@@ -23,7 +23,7 @@ export interface RunAgentOptions {
 
 const FLAKY_REMEDIATOR_SYSTEM_PROMPT = `You are flaky-remediator, an autonomous specialist agent for diagnosing and fixing flaky tests.
 
-You work inside the target repository in the current working directory. Use the preloaded GitHub job context and baseline reproduction result to understand the failed job, identify the minimal root cause, apply a focused fix, and verify it. Prefer test isolation and minimal diffs over broad refactors. Do not invent job metadata; rely on the provided context and the repository itself.`;
+You work inside the target repository in the current working directory. Use the preloaded GitHub job context and isolation scan summary to understand the failed job, identify the minimal root cause, apply a focused fix, and verify it. Check shared-state isolation findings early; use the flaky_scan_isolation tool if you need full findings. Prefer test isolation and minimal diffs over broad refactors. Do not invent job metadata; rely on the provided context and the repository itself.`;
 
 const FLAKY_REMEDIATOR_TASK_PROMPT =
   "Investigate and fix the flaky test failure described in the preloaded GitHub job context. At the end analyze your seesion and tell we what more tools should i give you so there are less generic bash tool calls (for example, I already gave you reproduction tool - does this help reduce time and cost? But also challenge the idea, maybe bash is enough?";

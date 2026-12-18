@@ -10,9 +10,11 @@ It then:
 
   1. Runs fetch_flaky_job_info.py to build job context.
   2. Runs prepare_target_repo.py to check out the job SHA locally.
-  3. Invokes the Node agent with the combined deterministic context.
+  3. Runs a compact isolation scan summary over the checked-out repo.
+  4. Invokes the Node agent with the combined deterministic context.
 
-The agent can run reproductions itself via the `flaky_reproduce` tool.
+The agent can run more detailed isolation scans, searches, reproductions, and
+bisects via its tools.
 
 Standalone usage from the target repo checkout:
 
@@ -27,6 +29,8 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+
+import flaky_scan_isolation
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 AGENT_DIR = SCRIPT_DIR.parent
@@ -60,6 +64,39 @@ def run_step(
         ) from exc
 
 
+def compact_isolation_scan(workdir: Path, max_groups: int = 10) -> dict[str, Any]:
+    try:
+        scan = flaky_scan_isolation.scan_isolation(workdir, max_findings=100)
+    except Exception as exc:
+        return {"error": str(exc)}
+
+    groups = scan.get("groups") or []
+    compact_groups = []
+    for group in groups[:max_groups]:
+        compact_groups.append(
+            {
+                "shared_state": group.get("shared_state"),
+                "file": group.get("file"),
+                "line": group.get("line"),
+                "mutators": group.get("mutators", []),
+                "readers": group.get("readers", []),
+                "test_count": len(group.get("tests", [])),
+                "suggested_reset": group.get("suggested_reset"),
+            }
+        )
+
+    compact: dict[str, Any] = {
+        "files_scanned": scan.get("files_scanned", 0),
+        "findings_count": len(scan.get("findings") or []),
+        "summary": scan.get("summary") or {},
+    }
+    if compact_groups:
+        compact["groups"] = compact_groups
+    if len(groups) > len(compact_groups):
+        compact["groups_truncated"] = True
+    return compact
+
+
 def run_agent(payload: dict[str, Any]) -> int:
     job_info = run_step(
         FETCH_SCRIPT,
@@ -71,12 +108,14 @@ def run_agent(payload: dict[str, Any]) -> int:
         input_text=json.dumps(job_info),
     )
 
+    isolation_scan = compact_isolation_scan(Path.cwd())
     final_payload = {
         "job_id": payload["job_id"],
         "repo": payload["repo"],
         "context": {
             "job_info": job_info,
             "workspace": workspace,
+            "isolation_scan": isolation_scan,
         },
     }
 

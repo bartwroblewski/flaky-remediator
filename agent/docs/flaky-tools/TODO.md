@@ -54,6 +54,14 @@ Implemented in `agent/scripts/prepare_target_repo.py` and run by the external Py
 - [x] Verify `HEAD` matches the job SHA and emit compact JSON.
 - [x] Add test with a local git repository and stale/dirty pre-existing workdir files.
 
+### Pre-agent: compact isolation scan — implemented
+
+Implemented in `agent/scripts/run_flaky_agent.py` using `flaky_scan_isolation.scan_isolation()`. After workspace preparation, the launcher injects a compact `isolation_scan` summary into the agent context: files scanned, finding summary, and up to 10 shared-state groups (mutators, readers, affected-test count, suggested reset site). Full findings remain available through the `flaky_scan_isolation` tool.
+
+- [x] Auto-run an isolation scan over the checked-out repo before agent inference.
+- [x] Keep context small by including grouped summaries, not raw findings.
+- [x] Surface shared-state groups and suggested reset/reset method upfront.
+
 ### Post-agent: final `flaky verify`
 
 - [ ] Run deterministic forward order.
@@ -138,6 +146,7 @@ Implemented as a Pi tool in `agent/src/index.ts` backed by `agent/scripts/flaky_
 - [x] Scan tests for calls to shared-state mutators/readers and direct shared-attribute access.
 - [x] Return compact findings with file/line references and summary counts.
 - [x] Group findings by shared-state symbol with mutators, readers, affected tests, and suggested reset/fixture site.
+- [x] Auto-run a compact grouped summary as a deterministic pre-agent step; full scan remains a tool.
 - [x] Add tests with sample Python test suites.
 
 ### Optional: `flaky job <job_id>` tool wrapper

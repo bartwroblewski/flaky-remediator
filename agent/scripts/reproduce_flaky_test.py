@@ -142,30 +142,21 @@ def extract_seed(output: str) -> int | None:
         return None
 
 
-def build_pytest_base(
-    job_info: dict[str, Any],
-    command_override: str | None = None,
-    command_prefix: str | None = None,
-) -> list[str]:
-    if command_prefix:
-        argv = _split_command(command_prefix) or ["pytest"]
-    else:
-        raw_command = (
-            command_override or ((job_info.get("pytest") or {}).get("command") or "")
-        ).strip()
-        argv = _split_command(raw_command) or ["pytest"]
-
+def _parse_pytest_command(raw: str | None) -> tuple[list[str], list[str]] | None:
+    argv = _split_command(raw)
+    if not argv:
+        return None
     pytest_index = next(
         (i for i, token in enumerate(argv) if token == "pytest" or token.endswith("/pytest")),
         None,
     )
     if pytest_index is None:
-        # Degrade to plain pytest when the supplied command is unusual/truncated.
-        return ["pytest"]
+        return None
 
     prefix = argv[: pytest_index + 1]
     rest = argv[pytest_index + 1 :]
     options: list[str] = []
+    positionals: list[str] = []
     index = 0
     while index < len(rest):
         arg = rest[index]
@@ -183,9 +174,43 @@ def build_pytest_base(
                 continue
             index += 1
             continue
-        # Drop positional test paths; explicit test lists are supplied separately.
+        positionals.append(arg)
         index += 1
-    return prefix + options
+    return prefix + options, positionals
+
+
+def build_pytest_base(
+    job_info: dict[str, Any],
+    command_override: str | None = None,
+    command_prefix: str | None = None,
+) -> list[str]:
+    if command_prefix:
+        parsed = _parse_pytest_command(command_prefix)
+    else:
+        raw_command = (
+            command_override or ((job_info.get("pytest") or {}).get("command") or "")
+        ).strip()
+        parsed = _parse_pytest_command(raw_command)
+    if not parsed:
+        return ["pytest"]
+    return parsed[0]
+
+
+def extract_pytest_paths(
+    job_info: dict[str, Any],
+    command_override: str | None = None,
+    command_prefix: str | None = None,
+) -> list[str]:
+    if command_prefix:
+        parsed = _parse_pytest_command(command_prefix)
+    else:
+        raw_command = (
+            command_override or ((job_info.get("pytest") or {}).get("command") or "")
+        ).strip()
+        parsed = _parse_pytest_command(raw_command)
+    if not parsed:
+        return []
+    return parsed[1]
 
 def collect_tests(
     job_info: dict[str, Any],
@@ -193,13 +218,14 @@ def collect_tests(
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
     command_override: str | None = None,
     command_prefix: str | None = None,
+    paths: list[str] | None = None,
 ) -> list[str]:
     base = build_pytest_base(
         job_info,
         command_override=command_override,
         command_prefix=command_prefix,
     )
-    command = [*base, "--collect-only", "-q", "-p", "no:randomly"]
+    command = [*base, "--collect-only", "-q", "-p", "no:randomly", *(paths or [])]
     process = subprocess.run(
         command,
         cwd=str(workdir),
@@ -589,6 +615,12 @@ def main(argv: list[str] | None = None) -> int:
         node_ids = parse_string_list_json(args.node_ids_json, "--node-ids-json")
         test_paths = parse_string_list_json(args.test_paths_json, "--test-paths-json")
         explicit_tests = [*node_ids, *test_paths]
+        prefix_paths = extract_pytest_paths(
+            job_info,
+            command_override=args.command,
+            command_prefix=args.command_prefix,
+        )
+        effective_command = args.command or (args.command_prefix or None)
 
         result: dict[str, Any]
         if seeds or orders:
@@ -601,6 +633,7 @@ def main(argv: list[str] | None = None) -> int:
                     timeout_seconds=args.timeout,
                     command_override=args.command,
                     command_prefix=args.command_prefix,
+                    paths=prefix_paths or None,
                 )
             else:
                 collected_tests = []
@@ -624,7 +657,7 @@ def main(argv: list[str] | None = None) -> int:
                                 job_info,
                                 workdir=workdir,
                                 timeout_seconds=args.timeout,
-                                command_override=args.command,
+                                command_override=effective_command,
                                 include_output=args.include_output,
                                 seed=seed,
                             )
@@ -674,9 +707,6 @@ def main(argv: list[str] | None = None) -> int:
             ]
             result = aggregate_runs(runs)
         else:
-            effective_command = args.command or (
-                args.command_prefix if args.command_prefix else None
-            )
             runs = [
                 reproduce_job(
                     job_info,
