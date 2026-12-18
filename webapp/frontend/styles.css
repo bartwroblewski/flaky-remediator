@@ -183,3 +183,85 @@ button.secondary:hover:not(:disabled) {
   font-size: 0.85rem;
   line-height: 1.45;
 }
+
+.sessions-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.sessions-header h2 {
+  margin: 0 0 4px;
+  font-size: 1rem;
+}
+
+.sessions-header p {
+  margin: 0;
+}
+
+.sessions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.session-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+.session-item-main {
+  min-width: 0;
+}
+
+.session-id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.session-meta {
+  color: var(--muted);
+  font-size: 0.82rem;
+  margin-top: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 680px;
+}
+
+.session-status {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  margin-left: 8px;
+  border: 1px solid var(--border);
+}
+
+.session-status.running {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.session-status.succeeded {
+  color: var(--success);
+  border-color: var(--success);
+}
+
+.session-status.failed {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.session-status.queued {
+  color: var(--muted);
+}

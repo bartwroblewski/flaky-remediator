@@ -1,4 +1,5 @@
 import argparse
+import atexit
 import json
 import os
 import sys
@@ -8,6 +9,11 @@ from dotenv import load_dotenv
 import modal
 
 import consts
+from session_locks import (
+    SessionLockedError,
+    acquire_session_lock,
+    release_session_lock,
+)
 
 secret = modal.Secret.from_dotenv()
 
@@ -48,6 +54,14 @@ snapshot_store = modal.Dict.from_name(
     consts.FLAKY_REMEDIATOR_SNAPSHOT_STORE_NAME,
     create_if_missing=True,
 )
+try:
+    lock_token = acquire_session_lock(snapshot_store, session_id)
+except SessionLockedError as exc:
+    print(f"[session] {exc}", file=sys.stderr, flush=True)
+    sys.exit(1)
+atexit.register(release_session_lock, snapshot_store, session_id, lock_token)
+print(f"[session] lock acquired for {session_id}", flush=True)
+
 base_image = modal.Image.from_name(consts.FLAKY_REMEDIATOR_AGENT_RUNTIME_IMAGE_NAME)
 stored_snapshot_id = snapshot_store.get(session_id)
 restored = False
@@ -164,3 +178,4 @@ finally:
         except Exception as exc:
             print(f"[session] snapshot failed: {exc}", file=sys.stderr, flush=True)
     sb.terminate()
+    release_session_lock(snapshot_store, session_id, lock_token)

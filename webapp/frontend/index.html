@@ -16,6 +16,17 @@
       </header>
 
       <section class="card">
+        <div class="sessions-header">
+          <div>
+            <h2>Sessions</h2>
+            <p class="hint">Join an existing shared session or start a new one.</p>
+          </div>
+          <button id="refresh-sessions" type="button" class="secondary">Refresh</button>
+        </div>
+        <div id="sessions-list" class="sessions-list">Loading sessions…</div>
+      </section>
+
+      <section class="card">
         <label for="repo-select">Repository</label>
         <select id="repo-select">
           <option value="bartwroblewski/flaky-bench">bartwroblewski/flaky-bench</option>

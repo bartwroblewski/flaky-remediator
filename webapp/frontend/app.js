@@ -6,20 +6,24 @@ const newSessionButton = document.getElementById("new-session");
 const statusEl = document.getElementById("status");
 const outputEl = document.getElementById("output");
 const runMetaEl = document.getElementById("run-meta");
+const sessionsListEl = document.getElementById("sessions-list");
+const refreshSessionsButton = document.getElementById("refresh-sessions");
 
 let pollTimer = null;
+let submitting = false;
 
 function setStatus(status, label) {
   statusEl.className = `status ${status}`;
   statusEl.textContent = label;
 }
 
-function setRunning(running) {
-  submitButton.disabled = running;
-  newSessionButton.disabled = running;
-  promptInput.disabled = running;
-  sessionInput.disabled = running;
-  repoSelect.disabled = running;
+function setRunning(_running) {
+  // Prompts may be queued while another run is active; only block during POST.
+  submitButton.disabled = submitting;
+  newSessionButton.disabled = false;
+  promptInput.disabled = false;
+  sessionInput.disabled = false;
+  repoSelect.disabled = false;
 }
 
 function saveSession() {
@@ -72,6 +76,126 @@ async function loadRepos() {
   }
 }
 
+function renderSessions(sessions) {
+  sessionsListEl.innerHTML = "";
+  if (!sessions || sessions.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "hint";
+    empty.textContent = "No sessions yet.";
+    sessionsListEl.appendChild(empty);
+    return;
+  }
+
+  for (const session of sessions) {
+    const item = document.createElement("div");
+    item.className = "session-item";
+
+    const main = document.createElement("div");
+    main.className = "session-item-main";
+
+    const idLine = document.createElement("div");
+    const idSpan = document.createElement("span");
+    idSpan.className = "session-id";
+    idSpan.textContent = session.session_id;
+    idLine.appendChild(idSpan);
+
+    const badge = document.createElement("span");
+    badge.className = `session-status ${session.status}`;
+    badge.textContent = session.status;
+    idLine.appendChild(badge);
+    main.appendChild(idLine);
+
+    const meta = document.createElement("div");
+    meta.className = "session-meta";
+    const promptSnippet = session.last_prompt || "(no prompt yet)";
+    meta.textContent = `${session.repo} · ${promptSnippet}`;
+    main.appendChild(meta);
+
+    const joinButton = document.createElement("button");
+    joinButton.type = "button";
+    joinButton.className = "secondary";
+    joinButton.textContent = session.status === "running" ? "Watch" : "Join";
+    joinButton.addEventListener("click", () => joinSession(session.session_id));
+    joinButton.disabled = submitting;
+
+    item.appendChild(main);
+    item.appendChild(joinButton);
+    sessionsListEl.appendChild(item);
+  }
+}
+
+async function loadSessions() {
+  try {
+    const response = await fetch("/api/sessions");
+    if (!response.ok) {
+      throw new Error(`Failed to list sessions: ${response.status}`);
+    }
+    const payload = await response.json();
+    renderSessions(payload.sessions || []);
+  } catch (error) {
+    sessionsListEl.innerHTML = "";
+    const p = document.createElement("p");
+    p.className = "hint";
+    p.textContent = error.message;
+    sessionsListEl.appendChild(p);
+  }
+}
+
+function showRun(run) {
+  runMetaEl.textContent = `Run ${run.run_id} · session ${run.session_id}`;
+  const output = run.output || "";
+  const wasNearBottom =
+    outputEl.scrollHeight - outputEl.scrollTop - outputEl.clientHeight < 80;
+  outputEl.textContent = output || "(no output yet)";
+  if (wasNearBottom) {
+    outputEl.scrollTop = outputEl.scrollHeight;
+  }
+}
+
+async function joinSession(sessionId) {
+  if (pollTimer) {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+  }
+  try {
+    const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`);
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(payload.detail || `Failed to join session: ${response.status}`);
+    }
+
+    sessionInput.value = payload.session_id;
+    saveSession();
+    const hasRepo = Array.from(repoSelect.options).some((opt) => opt.value === payload.repo);
+    if (hasRepo) {
+      repoSelect.value = payload.repo;
+      saveRepo();
+    }
+
+    const run = payload.latest_run;
+    if (!run) {
+      setStatus("idle", "Idle");
+      outputEl.textContent = "No run yet.";
+      runMetaEl.textContent = "";
+      setRunning(false);
+      return;
+    }
+
+    showRun(run);
+    if (run.status === "queued" || run.status === "running") {
+      setStatus(
+        "running",
+        run.status === "queued" ? "Queued…" : "Watching…"
+      );
+      pollRun(run.run_id);
+    } else {
+      setStatus(run.status, run.status === "succeeded" ? "Completed" : `Failed (${run.returncode})`);
+    }
+  } catch (error) {
+    setStatus("failed", `Error: ${error.message}`);
+  }
+}
+
 async function pollRun(runId) {
   try {
     const response = await fetch(`/api/runs/${encodeURIComponent(runId)}`);
@@ -82,24 +206,20 @@ async function pollRun(runId) {
 
     sessionInput.value = run.session_id;
     saveSession();
-    runMetaEl.textContent = `Run ${run.run_id} · session ${run.session_id}`;
+    showRun(run);
 
-    const output = run.output || "";
-    const wasNearBottom =
-      outputEl.scrollHeight - outputEl.scrollTop - outputEl.clientHeight < 80;
-    outputEl.textContent = output || "(no output yet)";
-    if (wasNearBottom) {
-      outputEl.scrollTop = outputEl.scrollHeight;
-    }
-
-    if (run.status === "running") {
-      setStatus("running", "Running…");
+    if (run.status === "queued" || run.status === "running") {
+      setStatus(
+        "running",
+        run.status === "queued" ? "Queued…" : "Running…"
+      );
       pollTimer = setTimeout(() => pollRun(runId), 700);
       return;
     }
 
     setStatus(run.status, run.status === "succeeded" ? "Completed" : `Failed (${run.returncode})`);
     setRunning(false);
+    loadSessions();
   } catch (error) {
     setStatus("failed", `Error: ${error.message}`);
     setRunning(false);
@@ -123,8 +243,9 @@ async function submitRun() {
   const repo = repoSelect.value;
   saveRepo();
   saveSession();
+  submitting = true;
   setRunning(true);
-  setStatus("running", "Starting…");
+  setStatus("running", "Queuing…");
   outputEl.textContent = "Starting sandbox…";
   runMetaEl.textContent = "";
 
@@ -147,8 +268,12 @@ async function submitRun() {
     sessionInput.value = payload.session_id;
     saveSession();
     promptInput.value = "";
+    submitting = false;
+    setRunning(false);
+    loadSessions();
     await pollRun(payload.run_id);
   } catch (error) {
+    submitting = false;
     setStatus("failed", `Error: ${error.message}`);
     outputEl.textContent = error.message;
     setRunning(false);
@@ -176,5 +301,8 @@ newSessionButton.addEventListener("click", () => {
 });
 
 repoSelect.addEventListener("change", saveRepo);
+refreshSessionsButton.addEventListener("click", loadSessions);
 loadRepos();
 restoreSession();
+loadSessions();
+setInterval(loadSessions, 5000);
