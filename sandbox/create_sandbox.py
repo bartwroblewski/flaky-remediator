@@ -16,7 +16,7 @@ AGENT_REPO_DIR = "/tmp/agent-repo"
 TARGET_REPO_DIR = "/app"
 
 agent_payload = {
-    "job_id": "140171144437",
+    "job_id": "154347102714",
     "repo": "bartwroblewski/flaky-bench",
 }
 target_repo_url = f"https://github.com/{agent_payload['repo']}.git"

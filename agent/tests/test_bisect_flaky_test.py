@@ -13,6 +13,17 @@ spec.loader.exec_module(bisect_flaky_test)
 
 
 class BisectFlakyTestTests(unittest.TestCase):
+
+    def test_resolve_batch_requires_target_in_batch(self) -> None:
+        batch = ["a", "b", "target"]
+        job_info = {"pytest": {"failed_tests": ["target"]}}
+        target, resolved = bisect_flaky_test.resolve_batch(batch, None, job_info)
+        self.assertEqual(target, "target")
+        self.assertEqual(resolved, batch)
+
+        with self.assertRaises(ValueError):
+            bisect_flaky_test.resolve_batch(["a", "b"], None, job_info)
+
     def test_minimize_failing_sequence_finds_minimal_ordered_pair(self) -> None:
         def fails(sequence: list[str]) -> bool:
             if "target" not in sequence:

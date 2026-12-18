@@ -34,6 +34,9 @@ const FLAKY_REPRODUCE_SCRIPT_PATH = fileURLToPath(
 const FLAKY_BISECT_SCRIPT_PATH = fileURLToPath(
   new URL("../scripts/bisect_flaky_test.py", import.meta.url)
 );
+const FLAKY_SCAN_ISOLATION_SCRIPT_PATH = fileURLToPath(
+  new URL("../scripts/flaky_scan_isolation.py", import.meta.url)
+);
 
 function getPreloadedJobInfo(payload: AgentPayload): Record<string, unknown> | null {
   const context = payload.context;
@@ -169,10 +172,17 @@ function createFlakyToolsExtension(payload: AgentPayload) {
       name: "flaky_bisect",
       label: "Bisect flaky test order",
       description:
-        "Find a minimal toxic test ordering that makes the target failing test fail. Collects tests, tries deterministic full-suite default/reverse orders and direct pair probes with pytest-randomly disabled, then delta-debugs the failing ordered subset. Returns compact JSON including toxic_combination and reverse_order_fails.",
+        "Bisect a known failing ordered batch of pytest node IDs (for example from a failing CI shard) to a minimal toxic combo. Runs the batch in the supplied order with pytest-randomly disabled, then delta-debugs while preserving relative order. Use flaky_reproduce to verify the returned combo.",
       promptSnippet:
-        "Find a minimal toxic test ordering that triggers the flaky failure",
+        "Bisect a known failing ordered batch to a toxic test combination",
       parameters: Type.Object({
+        batch: Type.Array(
+          Type.String(),
+          {
+            description:
+              "Known failing batch of pytest node IDs in their CI execution order",
+          }
+        ),
         target: Type.Optional(
           Type.String({
             description:
@@ -197,7 +207,13 @@ function createFlakyToolsExtension(payload: AgentPayload) {
           Math.max(Math.trunc(params.timeout_seconds ?? 120), 1),
           3600
         );
+        if (!params.batch || params.batch.length === 0) {
+          return errorToolResult(
+            "flaky_bisect requires a non-empty ordered batch of test node IDs."
+          );
+        }
         const args = [FLAKY_BISECT_SCRIPT_PATH];
+        args.push("--batch-json", JSON.stringify(params.batch));
         if (params.target) args.push("--target", params.target);
         args.push("--max-evals", String(maxEvals));
         args.push("--timeout", String(timeoutSeconds));
@@ -218,6 +234,70 @@ function createFlakyToolsExtension(payload: AgentPayload) {
         if (result.status !== 0) {
           const detail = (result.stderr || stdout || "unknown error").trim();
           return errorToolResult(`flaky_bisect failed: ${detail}`);
+        }
+
+        let details: Record<string, unknown> = {};
+        try {
+          const parsed = JSON.parse(stdout);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            details = parsed as Record<string, unknown>;
+          }
+        } catch {
+          // Return raw output as text below.
+        }
+        return {
+          content: [{ type: "text" as const, text: stdout || "{}" }],
+          details,
+        };
+      },
+    });
+
+    pi.registerTool({
+      name: "flaky_scan_isolation",
+      label: "Scan test isolation risks",
+      description:
+        "Static AST scan of the target Python repo for shared mutable class state, mutated module globals, fixtures that mutate shared state without teardown, and tests that mutate/read shared state. Returns compact findings with file/line references.",
+      promptSnippet:
+        "Scan Python tests for shared mutable state and order-dependent side effects",
+      parameters: Type.Object({
+        paths: Type.Optional(
+          Type.Array(Type.String(), {
+            description:
+              "Optional files/directories to scan (default: current repo tree)",
+          })
+        ),
+        max_findings: Type.Optional(
+          Type.Number({ description: "Maximum findings to return (1-1000, default 200)" })
+        ),
+      }),
+      async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+        const maxFindings = Math.min(
+          Math.max(Math.trunc(params.max_findings ?? 200), 1),
+          1000
+        );
+        const args = [FLAKY_SCAN_ISOLATION_SCRIPT_PATH];
+        if (params.paths && params.paths.length > 0) {
+          args.push("--paths-json", JSON.stringify(params.paths));
+        }
+        args.push("--max-findings", String(maxFindings));
+
+        const result = spawnSync("python3", args, {
+          cwd: ctx.cwd || process.cwd(),
+          env: process.env,
+          encoding: "utf8",
+          timeout: 120_000,
+          maxBuffer: 10 * 1024 * 1024,
+        });
+
+        if (result.error) {
+          return errorToolResult(
+            `flaky_scan_isolation failed: ${result.error.message}`
+          );
+        }
+        const stdout = (result.stdout || "").trim();
+        if (result.status !== 0) {
+          const detail = (result.stderr || stdout || "unknown error").trim();
+          return errorToolResult(`flaky_scan_isolation failed: ${detail}`);
         }
 
         let details: Record<string, unknown> = {};

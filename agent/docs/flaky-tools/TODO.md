@@ -108,22 +108,24 @@ Implemented as a Pi tool in `agent/src/index.ts` backed by `agent/scripts/reprod
 
 ### `flaky_bisect` — implemented tool
 
-Implemented as a Pi tool in `agent/src/index.ts` backed by `agent/scripts/bisect_flaky_test.py`.
+Implemented as a Pi tool in `agent/src/index.ts` backed by `agent/scripts/bisect_flaky_test.py`. Scoped to a supplied known failing ordered batch (e.g. from a CI shard), not full-suite discovery.
 
-- [x] Collect tests and try deterministic full-suite default/reverse orders with pytest-randomly disabled.
-- [x] Probe direct candidate→target pairs when full orders do not fail.
-- [x] Delta-debug/minimize the failing ordered subset to a toxic combination.
+- [x] Require an ordered `batch` of pytest node IDs from the known failing batch.
+- [x] Run the supplied batch in order with pytest-randomly disabled.
+- [x] Delta-debug/minimize the failing ordered batch to a toxic combination while preserving relative order.
 - [x] Support target selection, evaluation budget, timeout, and reverse-order confirmation.
-- [x] Add synthetic minimization tests.
+- [x] Add synthetic minimization and batch validation tests.
 
-### `flaky scan-isolation`
+### `flaky_scan_isolation` — implemented tool
 
-- [ ] Scan for shared mutable class state.
-- [ ] Scan for module globals.
-- [ ] Scan for unreset fixtures.
-- [ ] Scan for order-dependent side effects.
-- [ ] Return compact findings with file/line references.
-- [ ] Add tests with sample Python test suites.
+Implemented as a Pi tool in `agent/src/index.ts` backed by `agent/scripts/flaky_scan_isolation.py`.
+
+- [x] Scan for shared mutable/reassigned class state.
+- [x] Scan for mutable module globals and global mutation functions.
+- [x] Scan for fixtures that mutate shared state without yield/finally teardown.
+- [x] Scan tests for calls to shared-state mutators/readers and direct shared-attribute access.
+- [x] Return compact findings with file/line references and summary counts.
+- [x] Add tests with sample Python test suites.
 
 ### Optional: `flaky job <job_id>` tool wrapper
 
