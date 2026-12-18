@@ -504,7 +504,9 @@ export async function runAgent(
     model,
     resourceLoader,
     // noTools: "all",
-    sessionManager: SessionManager.inMemory(cwd),
+    // Continue the most recent session stored in the filesystem snapshot,
+    // or create a new one if none exists.
+    sessionManager: SessionManager.continueRecent(cwd),
   });
 
   if (session.model) {
