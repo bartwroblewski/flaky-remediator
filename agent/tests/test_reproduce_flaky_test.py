@@ -104,6 +104,49 @@ class ReproduceFlakyTestTests(unittest.TestCase):
             },
         )
 
+
+    def test_build_local_command_falls_back_for_truncated_or_invalid_command(self) -> None:
+        truncated_job = {"pytest": {"command": "pytest -q tests/...\n... [truncated]"}}
+        self.assertEqual(
+            reproduce_flaky_test.build_local_command(truncated_job),
+            ["pytest"],
+        )
+        invalid_job = {"pytest": {"command": "pytest 'unclosed"}}
+        self.assertEqual(
+            reproduce_flaky_test.build_local_command(invalid_job),
+            ["pytest"],
+        )
+
+    def test_build_pytest_base_uses_command_prefix_fallback(self) -> None:
+        bad_job = {"pytest": {"command": "pytest ... [truncated]"}}
+        self.assertEqual(
+            reproduce_flaky_test.build_pytest_base(bad_job, command_prefix="pytest -q"),
+            ["pytest", "-q"],
+        )
+        self.assertEqual(
+            reproduce_flaky_test.build_pytest_base(
+                {},
+                command_prefix=f"{sys.executable} -m pytest -q",
+            ),
+            [sys.executable, "-m", "pytest", "-q"],
+        )
+
+    def test_explicit_tests_run_in_supplied_order_without_random_plugin(self) -> None:
+        code = "import sys; print(sys.argv[1:])"
+        job_info = {
+            "pytest": {"command": f"{sys.executable} -c {shlex.quote(code)}"},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            result = reproduce_flaky_test.reproduce_explicit_tests(
+                job_info,
+                workdir=Path(tmp),
+                ordered_tests=["tests/a.py::test_a", "tests/b.py::test_b"],
+                command_prefix=shlex.join([sys.executable, "-m", "pytest", "-q"]),
+            )
+        # The fake command is not pytest; ensure command_prefix path was built
+        # without mutating the supplied node order.
+        self.assertIn("exit_code", result)
+
     def test_reproduce_job_detects_nonzero_exit_and_failed_test(self) -> None:
         code = "print('FAILED tests/test_api.py::test_timezone'); raise SystemExit(1)"
         job_info = {

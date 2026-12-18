@@ -26,6 +26,10 @@ class BankAccount:
     @classmethod
     def get_audit_summary(cls):
         return ",".join(cls._audit_log)
+
+    @classmethod
+    def reset_audit(cls):
+        cls._audit_log = []
 """,
                 encoding="utf-8",
             )
@@ -51,6 +55,12 @@ def test_audit_summary():
             self.assertIn("class_state_mutator", kinds)
             self.assertIn("order_dependent_test", kinds)
             self.assertEqual(result["files_scanned"], 2)
+            groups = result.get("groups") or []
+            self.assertEqual(len(groups), 1)
+            self.assertEqual(groups[0]["shared_state"], "BankAccount._audit_log")
+            self.assertEqual(groups[0]["suggested_reset"]["symbol"], "BankAccount.reset_audit")
+            self.assertTrue(groups[0]["mutators"])
+            self.assertTrue(groups[0]["tests"])
 
     def test_scan_finds_mutated_module_global_and_unreset_fixture(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -190,7 +190,9 @@ def extract_pytest_command(lines: list[str]) -> str | None:
             candidates.append(candidate)
     if not candidates:
         return None
-    return truncate(candidates[0], 500)
+    # Keep the complete command line: truncating it makes it unusable for
+    # automatic reproduction and hides flags/node IDs.
+    return candidates[0]
 
 
 def parse_pytest_log(log_text: str) -> dict[str, Any]:

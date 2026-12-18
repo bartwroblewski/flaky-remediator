@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -159,6 +160,9 @@ class FileAnalyzer:
         self.class_reset_methods: dict[str, set[str]] = {}
         self.module_globals: dict[str, int] = {}
         self.findings: list[dict[str, Any]] = []
+        self.mutator_links: list[dict[str, Any]] = []
+        self.reader_links: list[dict[str, Any]] = []
+        self.reset_method_infos: list[dict[str, Any]] = []
 
     def add_finding(
         self,
@@ -277,6 +281,15 @@ class FileAnalyzer:
 
                 if is_reset:
                     self.class_reset_methods[node.name].add(item.name)
+                    self.reset_method_infos.append(
+                        {
+                            "class": node.name,
+                            "symbol": f"{node.name}.{item.name}",
+                            "file": self.rel_path,
+                            "line": item.lineno,
+                            "attrs": sorted(mutated),
+                        }
+                    )
                     continue
                 if mutated:
                     self.class_mutator_methods[node.name][item.name] = mutated
@@ -288,6 +301,14 @@ class FileAnalyzer:
                             f"{node.name}.{item.name}",
                             f"mutates shared state {node.name}.{attr}",
                         )
+                        self.mutator_links.append(
+                            {
+                                "shared": f"{node.name}.{attr}",
+                                "mutator": f"{node.name}.{item.name}",
+                                "file": self.rel_path,
+                                "line": item.lineno,
+                            }
+                        )
                         if attr not in mutable_attrs:
                             self.add_finding(
                                 "shared_class_state",
@@ -297,6 +318,15 @@ class FileAnalyzer:
                             )
                 if read and not mutated:
                     self.class_reader_methods[node.name][item.name] = read
+                    for attr in sorted(read):
+                        self.reader_links.append(
+                            {
+                                "shared": f"{node.name}.{attr}",
+                                "reader": f"{node.name}.{item.name}",
+                                "file": self.rel_path,
+                                "line": item.lineno,
+                            }
+                        )
 
     def mutator_method_map(self) -> dict[str, set[str]]:
         mapping: dict[str, set[str]] = {}
@@ -529,11 +559,105 @@ def scan_isolation(
         kind = finding["kind"]
         summary[kind] = summary.get(kind, 0) + 1
 
+    all_mutator_links = [link for analyzer in analyzers for link in analyzer.mutator_links]
+    all_reader_links = [link for analyzer in analyzers for link in analyzer.reader_links]
+    all_reset_infos = [info for analyzer in analyzers for info in analyzer.reset_method_infos]
+
+    mutator_to_shared: dict[str, set[str]] = {}
+    for link in all_mutator_links:
+        mutator_to_shared.setdefault(link["mutator"], set()).add(link["shared"])
+    reader_to_shared: dict[str, set[str]] = {}
+    for link in all_reader_links:
+        reader_to_shared.setdefault(link["reader"], set()).add(link["shared"])
+
+    group_map: dict[str, dict[str, Any]] = {}
+    for finding in ordered:
+        if finding.get("kind") != "shared_class_state":
+            continue
+        symbol = finding.get("symbol") or ""
+        if not symbol:
+            continue
+        group = group_map.setdefault(
+            symbol,
+            {
+                "shared_state": symbol,
+                "file": finding.get("file"),
+                "line": finding.get("line"),
+                "mutators": [],
+                "readers": [],
+                "tests": [],
+            },
+        )
+
+    for link in all_mutator_links:
+        group = group_map.get(link["shared"])
+        if group and link["mutator"] not in group["mutators"]:
+            group["mutators"].append(link["mutator"])
+    for link in all_reader_links:
+        group = group_map.get(link["shared"])
+        if group and link["reader"] not in group["readers"]:
+            group["readers"].append(link["reader"])
+
+    attr_to_shared: dict[str, set[str]] = {}
+    for symbol in group_map:
+        attr = symbol.split(".", 1)[-1]
+        attr_to_shared.setdefault(attr, set()).add(symbol)
+
+    for finding in ordered:
+        if finding.get("kind") != "order_dependent_test":
+            continue
+        detail = finding.get("detail") or ""
+        linked_shared: set[str] = set()
+        match = re.match(r"calls shared-state mutator (.+) via .+\(\)$", detail)
+        if match:
+            for symbol in match.group(1).split(", "):
+                linked_shared.update(mutator_to_shared.get(symbol, set()))
+        match = re.match(r"reads shared state via (.+) using .+\(\)$", detail)
+        if match:
+            for symbol in match.group(1).split(", "):
+                linked_shared.update(reader_to_shared.get(symbol, set()))
+        match = re.match(r"accesses shared attribute (.+)$", detail)
+        if match:
+            linked_shared.update(attr_to_shared.get(match.group(1), set()))
+        test_ref = f"{finding.get('file')}:{finding.get('line')}:{finding.get('symbol')}"
+        for shared in linked_shared:
+            group = group_map.get(shared)
+            if group and test_ref not in group["tests"]:
+                group["tests"].append(test_ref)
+
+    for symbol, group in group_map.items():
+        group["mutators"] = sorted(group["mutators"])
+        group["readers"] = sorted(group["readers"])
+        group["tests"] = sorted(group["tests"])
+        class_name, attr = (symbol.split(".", 1) + [""])[:2]
+        reset_candidates = [
+            info
+            for info in all_reset_infos
+            if info["class"] == class_name
+            and (attr in info.get("attrs", []) or not info.get("attrs"))
+        ]
+        if reset_candidates:
+            reset_candidates.sort(key=lambda info: (0 if attr in info.get("attrs", []) else 1, info["file"], info["line"]))
+            chosen = reset_candidates[0]
+            group["suggested_reset"] = {
+                "symbol": chosen["symbol"],
+                "file": chosen["file"],
+                "line": chosen["line"],
+            }
+        else:
+            group["suggested_reset"] = {
+                "hint": f"add an autouse fixture (e.g. tests/conftest.py) that resets {symbol}"
+            }
+
+    groups = sorted(group_map.values(), key=lambda group: group["shared_state"])[:max_findings]
+
     result: dict[str, Any] = {
         "files_scanned": len(files),
         "findings": ordered,
         "summary": summary,
     }
+    if groups:
+        result["groups"] = groups
     if truncated:
         result["truncated"] = True
     if parse_errors:

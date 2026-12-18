@@ -86,7 +86,9 @@ Implemented as a Pi tool in `agent/src/index.ts` backed by `agent/scripts/reprod
 - [x] Support `seeds` for fixed pytest-randomly seeds and expose observed seeds in output.
 - [x] Support deterministic `order`/`orders` strategies (`default`, `reverse`, `failed-first`, `failed-last`) with pytest-randomly disabled and expose order/test count.
 - [x] Add a concise matrix mode: one call over multiple seeds and/or order modes returns a compact pass/fail `matrix` instead of separate invocations.
-- [x] Support `command` override and `include_output` for truncated failure output.
+- [x] Support structured `node_ids` / `test_paths` / `command_prefix` explicit runner plus `command` override.
+- [x] Degrade gracefully to default pytest when job command is invalid or truncated.
+- [x] Support `include_output` for truncated failure output.
 - [x] Return compact JSON by default.
 - [x] Keep standalone CLI support via `reproduce_flaky_test.py`.
 
@@ -116,6 +118,16 @@ Implemented as a Pi tool in `agent/src/index.ts` backed by `agent/scripts/bisect
 - [x] Support target selection, evaluation budget, timeout, and reverse-order confirmation.
 - [x] Add synthetic minimization and batch validation tests.
 
+### `flaky_search` — implemented tool
+
+Implemented as a Pi tool in `agent/src/index.ts` backed by `agent/scripts/flaky_code_search.py`.
+
+- [x] Structured regex/fixed-string search with path and glob filters.
+- [x] Optional context lines before/after matches.
+- [x] Token-bounded output (max matches, max chars/line, approx output cap) with truncation marker.
+- [x] Compact JSON with file/line/text references and files scanned count.
+- [x] Add tests for globs, context lines, path filters, fixed strings, case-insensitivity, and limits.
+
 ### `flaky_scan_isolation` — implemented tool
 
 Implemented as a Pi tool in `agent/src/index.ts` backed by `agent/scripts/flaky_scan_isolation.py`.
@@ -125,6 +137,7 @@ Implemented as a Pi tool in `agent/src/index.ts` backed by `agent/scripts/flaky_
 - [x] Scan for fixtures that mutate shared state without yield/finally teardown.
 - [x] Scan tests for calls to shared-state mutators/readers and direct shared-attribute access.
 - [x] Return compact findings with file/line references and summary counts.
+- [x] Group findings by shared-state symbol with mutators, readers, affected tests, and suggested reset/fixture site.
 - [x] Add tests with sample Python test suites.
 
 ### Optional: `flaky job <job_id>` tool wrapper

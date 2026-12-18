@@ -37,6 +37,9 @@ const FLAKY_BISECT_SCRIPT_PATH = fileURLToPath(
 const FLAKY_SCAN_ISOLATION_SCRIPT_PATH = fileURLToPath(
   new URL("../scripts/flaky_scan_isolation.py", import.meta.url)
 );
+const FLAKY_CODE_SEARCH_SCRIPT_PATH = fileURLToPath(
+  new URL("../scripts/flaky_code_search.py", import.meta.url)
+);
 
 function getPreloadedJobInfo(payload: AgentPayload): Record<string, unknown> | null {
   const context = payload.context;
@@ -64,7 +67,7 @@ function createFlakyToolsExtension(payload: AgentPayload) {
       name: "flaky_reproduce",
       label: "Reproduce flaky test",
       description:
-        "Run the target repository's pytest reproduction command from the preloaded job info. Returns compact JSON. Set repeat > 1 to check flakiness across runs, seeds to run fixed pytest-randomly seeds, order/orders to run collected tests in deterministic order(s) (default/reverse/failed-first/failed-last), command to override the pytest command, and include_output to include truncated test output. Supplying seeds and/or orders in one call returns one concise pass/fail matrix over all requested runs.",
+        "Run pytest reproduction/verification for the target repo. Returns compact JSON. Use node_ids and/or test_paths for structured explicit test selection, command_prefix to supply a clean pytest prefix (for example pytest -q or python3 -m pytest), repeat to check flakiness, seeds for fixed pytest-randomly seeds, and order/orders for deterministic collected-test orders (default/reverse/failed-first/failed-last). Supplying seeds and/or orders returns one concise pass/fail matrix. Invalid/truncated job commands degrade to default pytest.",
       promptSnippet: "Reproduce the flaky test locally with compact results",
       parameters: Type.Object({
         repeat: Type.Optional(
@@ -93,6 +96,22 @@ function createFlakyToolsExtension(payload: AgentPayload) {
         ),
         command: Type.Optional(
           Type.String({ description: "Override the pytest command from job info" })
+        ),
+        command_prefix: Type.Optional(
+          Type.String({
+            description:
+              "Structured pytest prefix for explicit runs, e.g. 'pytest -q' or 'python3 -m pytest'",
+          })
+        ),
+        node_ids: Type.Optional(
+          Type.Array(Type.String(), {
+            description: "Explicit pytest node IDs to run in the supplied order",
+          })
+        ),
+        test_paths: Type.Optional(
+          Type.Array(Type.String(), {
+            description: "Explicit test file/directory paths to run",
+          })
         ),
         include_output: Type.Optional(
           Type.Boolean({ description: "Include truncated command output in the result" })
@@ -123,6 +142,15 @@ function createFlakyToolsExtension(payload: AgentPayload) {
           args.push("--orders", params.orders.join(","));
         }
         if (params.command) args.push("--command", params.command);
+        if (params.command_prefix) {
+          args.push("--command-prefix", params.command_prefix);
+        }
+        if (params.node_ids && params.node_ids.length > 0) {
+          args.push("--node-ids-json", JSON.stringify(params.node_ids));
+        }
+        if (params.test_paths && params.test_paths.length > 0) {
+          args.push("--test-paths-json", JSON.stringify(params.test_paths));
+        }
         if (params.include_output) args.push("--include-output");
         args.push("--timeout", String(timeoutSeconds));
 
@@ -234,6 +262,92 @@ function createFlakyToolsExtension(payload: AgentPayload) {
         if (result.status !== 0) {
           const detail = (result.stderr || stdout || "unknown error").trim();
           return errorToolResult(`flaky_bisect failed: ${detail}`);
+        }
+
+        let details: Record<string, unknown> = {};
+        try {
+          const parsed = JSON.parse(stdout);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            details = parsed as Record<string, unknown>;
+          }
+        } catch {
+          // Return raw output as text below.
+        }
+        return {
+          content: [{ type: "text" as const, text: stdout || "{}" }],
+          details,
+        };
+      },
+    });
+
+    pi.registerTool({
+      name: "flaky_search",
+      label: "Search repository code",
+      description:
+        "Structured repository regex search (grep/rg alternative) with path/glob filters, optional context lines, and token-bounded JSON output.",
+      promptSnippet: "Search repository files with regex and bounded context output",
+      parameters: Type.Object({
+        pattern: Type.String({ description: "Regex or fixed string to search for" }),
+        paths: Type.Optional(
+          Type.Array(Type.String(), {
+            description: "Optional files/directories to search (default: repo tree)",
+          })
+        ),
+        globs: Type.Optional(
+          Type.Array(Type.String(), {
+            description: "Optional glob filters, e.g. [\"*.py\",\"tests/**\"]",
+          })
+        ),
+        context_lines: Type.Optional(
+          Type.Number({ description: "Context lines before/after matches (0-10, default 0)" })
+        ),
+        max_matches: Type.Optional(
+          Type.Number({ description: "Maximum matches to return (1-500, default 50)" })
+        ),
+        fixed_strings: Type.Optional(
+          Type.Boolean({ description: "Treat pattern as literal text (default false)" })
+        ),
+        case_sensitive: Type.Optional(
+          Type.Boolean({ description: "Case-sensitive search (default true)" })
+        ),
+      }),
+      async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+        const contextLines = Math.min(
+          Math.max(Math.trunc(params.context_lines ?? 0), 0),
+          10
+        );
+        const maxMatches = Math.min(
+          Math.max(Math.trunc(params.max_matches ?? 50), 1),
+          500
+        );
+        const args = [FLAKY_CODE_SEARCH_SCRIPT_PATH];
+        if (params.paths && params.paths.length > 0) {
+          args.push("--paths-json", JSON.stringify(params.paths));
+        }
+        if (params.globs && params.globs.length > 0) {
+          args.push("--globs-json", JSON.stringify(params.globs));
+        }
+        args.push("--context-lines", String(contextLines));
+        args.push("--max-matches", String(maxMatches));
+        if (params.fixed_strings) args.push("--fixed-strings");
+        if (params.case_sensitive === false) args.push("--ignore-case");
+        args.push("--", params.pattern);
+
+        const result = spawnSync("python3", args, {
+          cwd: ctx.cwd || process.cwd(),
+          env: process.env,
+          encoding: "utf8",
+          timeout: 60_000,
+          maxBuffer: 10 * 1024 * 1024,
+        });
+
+        if (result.error) {
+          return errorToolResult(`flaky_search failed: ${result.error.message}`);
+        }
+        const stdout = (result.stdout || "").trim();
+        if (result.status !== 0) {
+          const detail = (result.stderr || stdout || "unknown error").trim();
+          return errorToolResult(`flaky_search failed: ${detail}`);
         }
 
         let details: Record<string, unknown> = {};
