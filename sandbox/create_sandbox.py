@@ -145,6 +145,14 @@ try:
             timeout=600,
             stderr=modal.stream_type.StreamType.STDOUT,
         )
+    elif args.prompt:
+        p = sb.exec(
+            "node",
+            "/opt/agent/dist/index.js",
+            json.dumps(agent_payload),
+            timeout=600,
+            stderr=modal.stream_type.StreamType.STDOUT,
+        )
     else:
         p = sb.exec(
             "python3",

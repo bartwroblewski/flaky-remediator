@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Flaky Remediator Sandbox</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <main class="page">
+      <header>
+        <h1>Flaky Remediator Sandbox</h1>
+        <p class="subtitle">
+          Start a sandbox with a prompt, or reuse a session ID to continue from its snapshot.
+        </p>
+      </header>
+
+      <section class="card">
+        <label for="session-id">Session ID <span class="hint">optional</span></label>
+        <div class="session-row">
+          <input
+            id="session-id"
+            type="text"
+            placeholder="Leave blank for a new session, or paste an existing session ID"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <button id="new-session" type="button" class="secondary">New session</button>
+        </div>
+        <p class="hint">
+          Sandboxes terminate after each run. Reusing the same session ID restores the snapshot and
+          continues the Pi session in a new sandbox.
+        </p>
+
+        <label for="prompt">Prompt</label>
+        <textarea
+          id="prompt"
+          rows="5"
+          placeholder="Example: Investigate the failing test, identify the root cause, and propose a minimal fix."
+        ></textarea>
+
+        <div class="actions">
+          <button id="submit" type="button">Run sandbox</button>
+          <span id="status" class="status idle">Idle</span>
+        </div>
+      </section>
+
+      <section class="card output-card">
+        <div class="output-header">
+          <h2>Output</h2>
+          <span id="run-meta" class="hint"></span>
+        </div>
+        <pre id="output" class="output">No run yet.</pre>
+      </section>
+    </main>
+
+    <script src="/static/app.js"></script>
+  </body>
+</html>

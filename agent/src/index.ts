@@ -26,6 +26,8 @@ const FLAKY_REMEDIATOR_SYSTEM_PROMPT = `You are flaky-remediator, an autonomous 
 
 You work inside the target repository in the current working directory. Use the preloaded GitHub job context and isolation scan summary to understand the failed job, identify the minimal root cause, apply a focused fix, and verify it. Check shared-state isolation findings early; use the flaky_scan_isolation tool if you need full findings. Prefer test isolation and minimal diffs over broad refactors. Do not invent job metadata; rely on the provided context and the repository itself.`;
 
+const GENERIC_AGENT_SYSTEM_PROMPT = `You are a helpful coding agent working inside the target repository. Follow the user's task directly, inspect files when useful, and keep responses concise and accurate.`;
+
 const FLAKY_REMEDIATOR_TASK_PROMPT =
   "Investigate and fix the flaky test failure described in the preloaded GitHub job context. At the end analyze your seesion and tell we what more tools should i give you so there are less generic bash tool calls (for example, I already gave you reproduction tool - does this help reduce time and cost? But also challenge the idea, maybe bash is enough?";
 
@@ -494,7 +496,9 @@ export async function runAgent(
     agentDir: getAgentDir(),
     settingsManager,
     noExtensions: true,
-    systemPrompt: FLAKY_REMEDIATOR_SYSTEM_PROMPT,
+    systemPrompt: options.payload?.prompt
+      ? GENERIC_AGENT_SYSTEM_PROMPT
+      : FLAKY_REMEDIATOR_SYSTEM_PROMPT,
     extensionFactories: options.payload
       ? [createFlakyToolsExtension(options.payload)]
       : [],
