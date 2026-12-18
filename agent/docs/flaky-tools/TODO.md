@@ -39,8 +39,8 @@ Implemented in `agent/scripts/fetch_flaky_job_info.py` and invoked by the extern
 
 - [x] Resolve job ID to run, repository, branch, SHA, and URL.
 - [x] Fetch job logs and relevant artifacts.
-- [x] Extract failed tests, error messages, tracebacks, and pytest command.
-- [x] Return only the relevant failure blocks, not the full log.
+- [x] Extract failed tests, error messages, complete untruncated failure tracebacks, and complete untruncated pytest command.
+- [x] Return compact structured failures (messages + tracebacks) and command without truncating them.
 - [x] Return a compact JSON payload injected into agent context; optionally write it with `--output` for debugging.
 - [x] Run only once per session, avoiding repeated fetches.
 - [x] Add tests with sample logs/JUnit XML.

@@ -51,7 +51,7 @@ ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 GITHUB_LOG_TIMESTAMP_RE = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s?"
 )
-FAILED_LINE_RE = re.compile(r"^\s*(?:FAILED|ERROR)\s+([^\s]+)")
+FAILED_LINE_RE = re.compile(r"^\s*(?:FAILED|ERROR)\s+([^\s]+)(?:\s+-\s+(.*))?")
 ARTIFACT_NAME_RE = re.compile(r"(junit|pytest|test[-_]?results?|report)", re.IGNORECASE)
 
 
@@ -67,12 +67,6 @@ def strip_ansi(text: str) -> str:
 def clean_log_lines(text: str) -> list[str]:
     clean = strip_ansi(text or "")
     return [GITHUB_LOG_TIMESTAMP_RE.sub("", line) for line in clean.splitlines()]
-
-
-def truncate(value: str, max_chars: int) -> str:
-    if len(value) <= max_chars:
-        return value
-    return value[:max_chars] + "\n... [truncated]"
 
 
 def parse_repo_from_remote(url: str) -> str | None:
@@ -199,18 +193,21 @@ def parse_pytest_log(log_text: str) -> dict[str, Any]:
     lines = clean_log_lines(log_text)
 
     failed_tests: list[str] = []
+    failure_messages: dict[str, str] = {}
     for line in lines:
         match = FAILED_LINE_RE.match(line)
         if match:
             test_name = match.group(1).strip()
             if test_name and test_name not in failed_tests:
                 failed_tests.append(test_name)
+            if test_name and match.group(2):
+                failure_messages[test_name] = match.group(2).strip()
 
     return {
         "command": extract_pytest_command(lines),
         "failed_tests": failed_tests,
+        "failure_messages": failure_messages,
     }
-
 
 def parse_junit_documents(documents: list[tuple[str, bytes]]) -> dict[str, Any]:
     failures: list[dict[str, Any]] = []
@@ -230,18 +227,26 @@ def parse_junit_documents(documents: list[tuple[str, bytes]]) -> dict[str, Any]:
                 classname = (testcase.attrib.get("classname") or "").strip()
                 name = (testcase.attrib.get("name") or "").strip()
                 full_name = ".".join(part for part in (classname, name) if part)
-                message = (node.attrib.get("message") or node.text or "").strip()
-                failures.append(
-                    {
-                        "test": full_name or name,
-                        "file": testcase.attrib.get("file"),
-                        "line": testcase.attrib.get("line"),
-                        "type": node.attrib.get("type"),
-                        "message": truncate(message, 500),
-                    }
-                )
+                message = (node.attrib.get("message") or "").strip()
+                traceback_text = (node.text or "").strip()
+                failure: dict[str, Any] = {
+                    "test": full_name or name,
+                }
+                for key, value in (
+                    ("file", testcase.attrib.get("file")),
+                    ("line", testcase.attrib.get("line")),
+                    ("type", node.attrib.get("type")),
+                ):
+                    if value:
+                        failure[key] = value
+                if message:
+                    failure["message"] = message
+                if traceback_text:
+                    failure["traceback"] = traceback_text
+                elif not message:
+                    failure["message"] = kind
+                failures.append(failure)
     return {"tests_total": tests_total, "failures": failures}
-
 
 def fetch_artifacts(
     client: GitHubClient,
@@ -333,12 +338,18 @@ def fetch_job_info(
         if not failed_tests and test_name:
             failed_tests.append(test_name)
         compact: dict[str, Any] = {}
-        for key in ("test", "type", "file", "line", "message"):
+        for key in ("test", "type", "file", "line", "message", "traceback"):
             value = failure.get(key)
             if value is not None and value != "":
                 compact[key] = value
         if compact:
             compact_failures.append(compact)
+
+    if not compact_failures and parsed_log.get("failure_messages"):
+        for test_name in failed_tests:
+            message = parsed_log["failure_messages"].get(test_name)
+            if message:
+                compact_failures.append({"test": test_name, "message": message})
 
     pytest_info: dict[str, Any] = {}
     if parsed_log["command"]:
