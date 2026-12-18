@@ -1,3 +1,4 @@
+const repoSelect = document.getElementById("repo-select");
 const sessionInput = document.getElementById("session-id");
 const promptInput = document.getElementById("prompt");
 const submitButton = document.getElementById("submit");
@@ -18,6 +19,7 @@ function setRunning(running) {
   newSessionButton.disabled = running;
   promptInput.disabled = running;
   sessionInput.disabled = running;
+  repoSelect.disabled = running;
 }
 
 function saveSession() {
@@ -29,10 +31,44 @@ function saveSession() {
   }
 }
 
+function saveRepo() {
+  if (repoSelect.value) {
+    localStorage.setItem("flaky_repo", repoSelect.value);
+  }
+}
+
 function restoreSession() {
   const saved = localStorage.getItem("flaky_session_id");
   if (saved) {
     sessionInput.value = saved;
+  }
+  const savedRepo = localStorage.getItem("flaky_repo");
+  if (savedRepo) {
+    const hasOption = Array.from(repoSelect.options).some((opt) => opt.value === savedRepo);
+    if (hasOption) repoSelect.value = savedRepo;
+  }
+}
+
+async function loadRepos() {
+  try {
+    const response = await fetch("/api/repos");
+    if (!response.ok) return;
+    const payload = await response.json();
+    const repos = Array.isArray(payload.repos) ? payload.repos : [];
+    if (repos.length === 0) return;
+    repoSelect.innerHTML = "";
+    for (const repo of repos) {
+      const option = document.createElement("option");
+      option.value = repo;
+      option.textContent = repo;
+      repoSelect.appendChild(option);
+    }
+    const savedRepo = localStorage.getItem("flaky_repo");
+    if (savedRepo && repos.includes(savedRepo)) {
+      repoSelect.value = savedRepo;
+    }
+  } catch {
+    // Keep the default option from HTML.
   }
 }
 
@@ -84,6 +120,8 @@ async function submitRun() {
   }
 
   const sessionId = sessionInput.value.trim();
+  const repo = repoSelect.value;
+  saveRepo();
   saveSession();
   setRunning(true);
   setStatus("running", "Starting…");
@@ -97,6 +135,7 @@ async function submitRun() {
       body: JSON.stringify({
         prompt,
         session_id: sessionId || null,
+        repo,
       }),
     });
 
@@ -136,4 +175,6 @@ newSessionButton.addEventListener("click", () => {
   promptInput.focus();
 });
 
+repoSelect.addEventListener("change", saveRepo);
+loadRepos();
 restoreSession();

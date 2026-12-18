@@ -26,5 +26,6 @@ Open http://localhost:8000.
 - `SANDBOX_PYTHON`: Python used to run `create_sandbox.py` (defaults to `sandbox/venv/bin/python` if present).
 - `SANDBOX_CREATE_SCRIPT`: path to `create_sandbox.py`.
 - `SANDBOX_CWD`: working directory for the script (default `sandbox/`).
+- `SANDBOX_REPOS`: comma-separated list of selectable repos (default `bartwroblewski/flaky-bench`).
 
 Requires Modal credentials configured for the sandbox Python environment and `sandbox/.env` for secrets.

@@ -28,12 +28,17 @@ parser.add_argument(
     default=None,
     help="Optional task prompt passed to the agent (defaults to built-in prompt)",
 )
+parser.add_argument(
+    "--repo",
+    default=os.environ.get("FLAKY_REPO", "bartwroblewski/flaky-bench"),
+    help="Target repository in OWNER/REPO form",
+)
 args = parser.parse_args()
 session_id = args.session_id or f"sess_{uuid.uuid4().hex[:8]}"
 
 agent_payload = {
     "job_id": "154347102705",
-    "repo": "bartwroblewski/flaky-bench",
+    "repo": args.repo,
 }
 if args.prompt:
     agent_payload["prompt"] = args.prompt
@@ -138,29 +143,13 @@ try:
     agent_started = True
     if restored:
         print("[session] starting Pi from persisted filesystem session", flush=True)
-        p = sb.exec(
-            "node",
-            "/opt/agent/dist/index.js",
-            json.dumps(agent_payload),
-            timeout=600,
-            stderr=modal.stream_type.StreamType.STDOUT,
-        )
-    elif args.prompt:
-        p = sb.exec(
-            "node",
-            "/opt/agent/dist/index.js",
-            json.dumps(agent_payload),
-            timeout=600,
-            stderr=modal.stream_type.StreamType.STDOUT,
-        )
-    else:
-        p = sb.exec(
-            "python3",
-            "/opt/agent/scripts/run_flaky_agent.py",
-            json.dumps(agent_payload),
-            timeout=600,
-            stderr=modal.stream_type.StreamType.STDOUT,
-        )
+    p = sb.exec(
+        "node",
+        "/opt/agent/dist/index.js",
+        json.dumps(agent_payload),
+        timeout=1800,
+        stderr=modal.stream_type.StreamType.STDOUT,
+    )
     print_process_output(p)
 finally:
     if agent_started:

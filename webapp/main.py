@@ -25,6 +25,15 @@ SANDBOX_CWD = Path(os.environ.get("SANDBOX_CWD", REPO_ROOT / "sandbox"))
 SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 
 
+def load_available_repos() -> list[str]:
+    raw = os.environ.get("SANDBOX_REPOS", "bartwroblewski/flaky-bench")
+    repos = [item.strip() for item in raw.split(",") if item.strip()]
+    return repos or ["bartwroblewski/flaky-bench"]
+
+
+AVAILABLE_REPOS = load_available_repos()
+
+
 def default_sandbox_python() -> str:
     override = os.environ.get("SANDBOX_PYTHON")
     if override:
@@ -50,6 +59,7 @@ class Run:
 class RunRequest(BaseModel):
     prompt: str
     session_id: Optional[str] = None
+    repo: Optional[str] = None
 
 
 runs: dict[str, Run] = {}
@@ -77,12 +87,16 @@ def finish_run(run_id: str, returncode: int) -> None:
         active_sessions.discard(run.session_id)
 
 
-def run_sandbox_process(run_id: str, session_id: str, prompt: str) -> None:
+def run_sandbox_process(
+    run_id: str, session_id: str, repo: str, prompt: str
+) -> None:
     cmd = [
         default_sandbox_python(),
         str(SANDBOX_SCRIPT),
         "--session-id",
         session_id,
+        "--repo",
+        repo,
         "--prompt",
         prompt,
     ]
@@ -113,6 +127,13 @@ def create_run(request: RunRequest) -> dict:
     if not prompt:
         raise HTTPException(status_code=400, detail="Prompt must not be empty")
 
+    repo = (request.repo or AVAILABLE_REPOS[0]).strip()
+    if repo not in AVAILABLE_REPOS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown repo. Available: {', '.join(AVAILABLE_REPOS)}",
+        )
+
     session_id = (request.session_id or "").strip()
     if session_id:
         if not SESSION_ID_RE.fullmatch(session_id):
@@ -135,7 +156,7 @@ def create_run(request: RunRequest) -> dict:
 
     thread = threading.Thread(
         target=run_sandbox_process,
-        args=(run_id, session_id, prompt),
+        args=(run_id, session_id, repo, prompt),
         daemon=True,
     )
     thread.start()
@@ -158,6 +179,11 @@ def get_run(run_id: str) -> dict:
             "created_at": run.created_at,
             "finished_at": run.finished_at,
         }
+
+
+@app.get("/api/repos")
+def get_repos() -> dict:
+    return {"repos": AVAILABLE_REPOS}
 
 
 @app.get("/api/health")

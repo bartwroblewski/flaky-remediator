@@ -34,7 +34,7 @@ import flaky_scan_isolation
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 AGENT_DIR = SCRIPT_DIR.parent
-AGENT_ENTRY = AGENT_DIR / "dist" / "index.js"
+AGENT_ENTRY = AGENT_DIR / "dist" / "flaky-remediator.js"
 
 FETCH_SCRIPT = SCRIPT_DIR / "fetch_flaky_job_info.py"
 PREPARE_SCRIPT = SCRIPT_DIR / "prepare_target_repo.py"
@@ -118,9 +118,6 @@ def run_agent(payload: dict[str, Any]) -> int:
             "isolation_scan": isolation_scan,
         },
     }
-    if payload.get("prompt"):
-        final_payload["prompt"] = payload["prompt"]
-
     process = subprocess.run(
         ["node", str(AGENT_ENTRY), json.dumps(final_payload)],
         cwd=str(Path.cwd()),
