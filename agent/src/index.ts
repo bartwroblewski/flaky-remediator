@@ -28,6 +28,10 @@ You work inside the target repository in the current working directory. Use the 
 const FLAKY_REMEDIATOR_TASK_PROMPT =
   "Investigate and fix the flaky test failure described in the preloaded GitHub job context. At the end analyze your seesion and tell we what more tools should i give you so there are less generic bash tool calls (for example, I already gave you reproduction tool - does this help reduce time and cost? But also challenge the idea, maybe bash is enough?";
 
+// Custom Pi tools are kept in code but disabled by default so the bare agent
+// can be tested without them. Set FLAKY_TOOLS_ENABLED=1 to re-enable.
+const FLAKY_CUSTOM_TOOLS_ENABLED = process.env.FLAKY_TOOLS_ENABLED === "1";
+
 const FLAKY_REPRODUCE_SCRIPT_PATH = fileURLToPath(
   new URL("../scripts/reproduce_flaky_test.py", import.meta.url)
 );
@@ -491,9 +495,10 @@ export async function runAgent(
     settingsManager,
     noExtensions: true,
     systemPrompt: FLAKY_REMEDIATOR_SYSTEM_PROMPT,
-    extensionFactories: options.payload
-      ? [createFlakyToolsExtension(options.payload)]
-      : [],
+    extensionFactories:
+      options.payload && FLAKY_CUSTOM_TOOLS_ENABLED
+        ? [createFlakyToolsExtension(options.payload)]
+        : [],
   });
   await resourceLoader.reload();
 
@@ -510,6 +515,9 @@ export async function runAgent(
   if (session.model) {
     console.log(`[agent] model: ${session.model.provider}/${session.model.id}`);
   }
+  console.log(
+    `[agent] custom tools: ${FLAKY_CUSTOM_TOOLS_ENABLED ? "enabled" : "disabled"}`
+  );
 
   let atLineStart = true;
 
