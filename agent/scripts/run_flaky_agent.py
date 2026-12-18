@@ -118,6 +118,8 @@ def run_agent(payload: dict[str, Any]) -> int:
             "isolation_scan": isolation_scan,
         },
     }
+    if payload.get("prompt"):
+        final_payload["prompt"] = payload["prompt"]
 
     process = subprocess.run(
         ["node", str(AGENT_ENTRY), json.dumps(final_payload)],

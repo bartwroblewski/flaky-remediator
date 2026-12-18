@@ -23,6 +23,11 @@ parser.add_argument(
     default=os.environ.get("FLAKY_SESSION_ID"),
     help="Session ID used to persist/restore a filesystem snapshot",
 )
+parser.add_argument(
+    "--prompt",
+    default=None,
+    help="Optional task prompt passed to the agent (defaults to built-in prompt)",
+)
 args = parser.parse_args()
 session_id = args.session_id or f"sess_{uuid.uuid4().hex[:8]}"
 
@@ -30,6 +35,8 @@ agent_payload = {
     "job_id": "154347102705",
     "repo": "bartwroblewski/flaky-bench",
 }
+if args.prompt:
+    agent_payload["prompt"] = args.prompt
 target_repo_url = f"https://github.com/{agent_payload['repo']}.git"
 
 snapshot_store = modal.Dict.from_name(

@@ -13,6 +13,7 @@ import { createAgentEnvironment } from "./settings.js";
 export interface AgentPayload {
   job_id: string | number;
   repo?: string;
+  prompt?: string;
   context?: unknown;
 }
 
@@ -452,19 +453,22 @@ function parseAgentPayload(raw: string): AgentPayload {
     throw new Error("Agent payload must include job_id as a string or number");
   }
   const repo = typeof record.repo === "string" ? record.repo : undefined;
+  const prompt = typeof record.prompt === "string" ? record.prompt.trim() : undefined;
   return {
     job_id: jobId,
     repo,
+    prompt: prompt || undefined,
     context: record.context,
   };
 }
 
 function buildTaskPrompt(payload: AgentPayload): string {
+  const taskPrompt = payload.prompt || FLAKY_REMEDIATOR_TASK_PROMPT;
   if (payload.context === undefined) {
-    return FLAKY_REMEDIATOR_TASK_PROMPT;
+    return taskPrompt;
   }
   return (
-    FLAKY_REMEDIATOR_TASK_PROMPT +
+    taskPrompt +
     "\n\nPreloaded deterministic context:\n" +
     JSON.stringify(payload.context)
   );
