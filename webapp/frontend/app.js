@@ -7,19 +7,20 @@ const statusEl = document.getElementById("status");
 const outputEl = document.getElementById("output");
 const runMetaEl = document.getElementById("run-meta");
 
-let pollTimer = null;
+let submitting = false;
 
 function setStatus(status, label) {
   statusEl.className = `status ${status}`;
   statusEl.textContent = label;
 }
 
-function setRunning(running) {
-  submitButton.disabled = running;
-  newSessionButton.disabled = running;
-  promptInput.disabled = running;
-  sessionInput.disabled = running;
-  repoSelect.disabled = running;
+function setSubmitting(value) {
+  submitting = value;
+  submitButton.disabled = value;
+  newSessionButton.disabled = value;
+  promptInput.disabled = value;
+  sessionInput.disabled = value;
+  repoSelect.disabled = value;
 }
 
 function saveSession() {
@@ -39,12 +40,12 @@ function saveRepo() {
 
 function restoreSession() {
   const saved = localStorage.getItem("flaky_session_id");
-  if (saved) {
-    sessionInput.value = saved;
-  }
+  if (saved) sessionInput.value = saved;
   const savedRepo = localStorage.getItem("flaky_repo");
   if (savedRepo) {
-    const hasOption = Array.from(repoSelect.options).some((opt) => opt.value === savedRepo);
+    const hasOption = Array.from(repoSelect.options).some(
+      (opt) => opt.value === savedRepo
+    );
     if (hasOption) repoSelect.value = savedRepo;
   }
 }
@@ -64,46 +65,17 @@ async function loadRepos() {
       repoSelect.appendChild(option);
     }
     const savedRepo = localStorage.getItem("flaky_repo");
-    if (savedRepo && repos.includes(savedRepo)) {
-      repoSelect.value = savedRepo;
-    }
+    if (savedRepo && repos.includes(savedRepo)) repoSelect.value = savedRepo;
   } catch {
-    // Keep the default option from HTML.
+    // keep default option
   }
 }
 
-async function pollRun(runId) {
-  try {
-    const response = await fetch(`/api/runs/${encodeURIComponent(runId)}`);
-    if (!response.ok) {
-      throw new Error(`Failed to fetch run: ${response.status}`);
-    }
-    const run = await response.json();
-
-    sessionInput.value = run.session_id;
-    saveSession();
-    runMetaEl.textContent = `Run ${run.run_id} · session ${run.session_id}`;
-
-    const output = run.output || "";
-    const wasNearBottom =
-      outputEl.scrollHeight - outputEl.scrollTop - outputEl.clientHeight < 80;
-    outputEl.textContent = output || "(no output yet)";
-    if (wasNearBottom) {
-      outputEl.scrollTop = outputEl.scrollHeight;
-    }
-
-    if (run.status === "running") {
-      setStatus("running", "Running…");
-      pollTimer = setTimeout(() => pollRun(runId), 700);
-      return;
-    }
-
-    setStatus(run.status, run.status === "succeeded" ? "Completed" : `Failed (${run.returncode})`);
-    setRunning(false);
-  } catch (error) {
-    setStatus("failed", `Error: ${error.message}`);
-    setRunning(false);
-  }
+function appendOutput(text) {
+  const wasNearBottom =
+    outputEl.scrollHeight - outputEl.scrollTop - outputEl.clientHeight < 80;
+  outputEl.textContent += text;
+  if (wasNearBottom) outputEl.scrollTop = outputEl.scrollHeight;
 }
 
 async function submitRun() {
@@ -114,18 +86,12 @@ async function submitRun() {
     return;
   }
 
-  if (pollTimer) {
-    clearTimeout(pollTimer);
-    pollTimer = null;
-  }
-
-  const sessionId = sessionInput.value.trim();
   const repo = repoSelect.value;
   saveRepo();
   saveSession();
-  setRunning(true);
+  setSubmitting(true);
   setStatus("running", "Starting…");
-  outputEl.textContent = "Starting sandbox…";
+  outputEl.textContent = "";
   runMetaEl.textContent = "";
 
   try {
@@ -134,39 +100,47 @@ async function submitRun() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         prompt,
-        session_id: sessionId || null,
+        session_id: sessionInput.value.trim() || null,
         repo,
       }),
     });
 
-    const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
       throw new Error(payload.detail || `Request failed: ${response.status}`);
     }
 
-    sessionInput.value = payload.session_id;
-    saveSession();
-    promptInput.value = "";
-    await pollRun(payload.run_id);
+    const returnedSessionId = response.headers.get("X-Session-Id");
+    if (returnedSessionId) {
+      sessionInput.value = returnedSessionId;
+      saveSession();
+    }
+    runMetaEl.textContent = `Session ${sessionInput.value}`;
+    setStatus("running", "Running…");
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      appendOutput(decoder.decode(value, { stream: true }));
+    }
+
+    setStatus("succeeded", "Completed");
   } catch (error) {
     setStatus("failed", `Error: ${error.message}`);
-    outputEl.textContent = error.message;
-    setRunning(false);
+    appendOutput(`\n${error.message}\n`);
+  } finally {
+    setSubmitting(false);
   }
 }
 
 submitButton.addEventListener("click", submitRun);
 promptInput.addEventListener("keydown", (event) => {
-  if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-    submitRun();
-  }
+  if ((event.metaKey || event.ctrlKey) && event.key === "Enter") submitRun();
 });
 
 newSessionButton.addEventListener("click", () => {
-  if (pollTimer) {
-    clearTimeout(pollTimer);
-    pollTimer = null;
-  }
   sessionInput.value = "";
   saveSession();
   setStatus("idle", "Idle");

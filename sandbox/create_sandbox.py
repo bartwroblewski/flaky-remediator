@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -44,6 +45,14 @@ if args.prompt:
     agent_payload["prompt"] = args.prompt
 target_repo_url = f"https://github.com/{agent_payload['repo']}.git"
 
+
+def sandbox_name_for_session(value: str) -> str:
+    safe = "".join(ch if ch.isalnum() or ch in "._-" else "-" for ch in value)
+    digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:12]
+    return f"session-{safe[:40] or 'session'}-{digest}"[:64]
+
+
+sandbox_name = sandbox_name_for_session(session_id)
 snapshot_store = modal.Dict.from_name(
     consts.FLAKY_REMEDIATOR_SNAPSHOT_STORE_NAME,
     create_if_missing=True,
@@ -51,25 +60,43 @@ snapshot_store = modal.Dict.from_name(
 base_image = modal.Image.from_name(consts.FLAKY_REMEDIATOR_AGENT_RUNTIME_IMAGE_NAME)
 stored_snapshot_id = snapshot_store.get(session_id)
 restored = False
-if stored_snapshot_id:
-    print(f"[session] restoring {session_id} from snapshot {stored_snapshot_id}", flush=True)
+def create_sandbox(image: modal.Image) -> modal.Sandbox:
     try:
-        sb = modal.Sandbox.create(
+        return modal.Sandbox.create(
             app=app,
-            image=modal.Image.from_id(stored_snapshot_id),
+            image=image,
             secrets=[secret],
+            name=sandbox_name,
         )
-        restored = True
-    except modal.exception.NotFoundError:
+    except modal.exception.AlreadyExistsError as exc:
+        raise RuntimeError(
+            f"Session {session_id} is already running "
+            f"(sandbox name {sandbox_name!r} exists)"
+        ) from exc
+
+
+try:
+    if stored_snapshot_id:
         print(
-            f"[session] snapshot {stored_snapshot_id} is missing/expired; starting fresh",
-            file=sys.stderr,
+            f"[session] restoring {session_id} from snapshot {stored_snapshot_id}",
             flush=True,
         )
-        sb = modal.Sandbox.create(app=app, image=base_image, secrets=[secret])
-else:
-    print(f"[session] starting new session {session_id}", flush=True)
-    sb = modal.Sandbox.create(app=app, image=base_image, secrets=[secret])
+        try:
+            sb = create_sandbox(modal.Image.from_id(stored_snapshot_id))
+            restored = True
+        except modal.exception.NotFoundError:
+            print(
+                f"[session] snapshot {stored_snapshot_id} is missing/expired; starting fresh",
+                file=sys.stderr,
+                flush=True,
+            )
+            sb = create_sandbox(base_image)
+    else:
+        print(f"[session] starting new session {session_id}", flush=True)
+        sb = create_sandbox(base_image)
+except RuntimeError as exc:
+    print(f"[session] {exc}", file=sys.stderr, flush=True)
+    sys.exit(1)
 
 
 def print_process_output(process: modal.container_process.ContainerProcess) -> None:
