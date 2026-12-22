@@ -5,6 +5,7 @@ import sys
 import threading
 import time
 import uuid
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -65,7 +66,9 @@ app = FastAPI(title="Flaky Remediator Sandbox", lifespan=lifespan)
 
 from queue import Queue
 
-prompt_queue: "Queue[tuple[str, str, str, str]]" = Queue()
+# API threads and worker callbacks send events here. The dispatcher thread
+# owns all scheduler state: per-session queues, ready sessions, scheduled IDs.
+dispatcher_events: "Queue[tuple[str, object]]" = Queue()
 runs: dict[str, dict] = {}
 runs_lock = threading.Lock()
 
@@ -83,57 +86,84 @@ def update_run(run_id: str, **fields) -> None:
 
 
 def process_prompt(run_id: str, session_id: str, repo: str, prompt: str) -> None:
+    update_run(run_id, status="running", started_at=now_iso())
+    cmd = [
+        default_sandbox_python(),
+        str(SANDBOX_SCRIPT),
+        "--session-id",
+        session_id,
+        "--repo",
+        repo,
+        "--prompt",
+        prompt,
+    ]
+    output_parts = [f"$ {' '.join(cmd)}\n\n"]
+    last_flush = 0.0
+    returncode = 1
     try:
-        update_run(run_id, status="running", started_at=now_iso())
-        cmd = [
-            default_sandbox_python(),
-            str(SANDBOX_SCRIPT),
-            "--session-id",
-            session_id,
-            "--repo",
-            repo,
-            "--prompt",
-            prompt,
-        ]
-        output_parts = [f"$ {' '.join(cmd)}\n\n"]
-        last_flush = 0.0
-        returncode = 1
-        try:
-            process = subprocess.Popen(
-                cmd,
-                cwd=str(SANDBOX_CWD),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                bufsize=1,
-            )
-            assert process.stdout is not None
-            for line in process.stdout:
-                output_parts.append(line)
-                print(line, end="", flush=True)
-                now = time.monotonic()
-                if now - last_flush >= 1.0:
-                    update_run(run_id, output="".join(output_parts))
-                    last_flush = now
-            returncode = process.wait()
-        except Exception as exc:
-            output_parts.append(f"\n[webapp error] {exc}\n")
-
-        update_run(
-            run_id,
-            status="succeeded" if returncode == 0 else "failed",
-            output="".join(output_parts),
-            returncode=returncode,
-            finished_at=now_iso(),
+        process = subprocess.Popen(
+            cmd,
+            cwd=str(SANDBOX_CWD),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
         )
-    finally:
-        prompt_queue.task_done()
+        assert process.stdout is not None
+        for line in process.stdout:
+            output_parts.append(line)
+            print(line, end="", flush=True)
+            now = time.monotonic()
+            if now - last_flush >= 1.0:
+                update_run(run_id, output="".join(output_parts))
+                last_flush = now
+        returncode = process.wait()
+    except Exception as exc:
+        output_parts.append(f"\n[webapp error] {exc}\n")
+
+    update_run(
+        run_id,
+        status="succeeded" if returncode == 0 else "failed",
+        output="".join(output_parts),
+        returncode=returncode,
+        finished_at=now_iso(),
+    )
 
 
 def dispatch_prompts(executor: ThreadPoolExecutor) -> None:
+    # Dispatcher-owned scheduler state; no locks needed.
+    session_queues: dict[str, deque[tuple[str, str, str, str]]] = {}
+    ready_sessions: deque[str] = deque()
+    scheduled_sessions: set[str] = set()
+    in_flight = 0
+
     while True:
-        item = prompt_queue.get()
-        executor.submit(process_prompt, *item)
+        # Dispatch one prompt per ready session, in round-robin order.
+        while ready_sessions and in_flight < MAX_WORKERS:
+            session_id = ready_sessions.popleft()
+            item = session_queues[session_id].popleft()
+            in_flight += 1
+            future = executor.submit(process_prompt, *item)
+            future.add_done_callback(
+                lambda _future, sid=session_id: dispatcher_events.put(("done", sid))
+            )
+
+        kind, payload = dispatcher_events.get()
+        if kind == "prompt":
+            item = payload
+            session_id = item[1]
+            session_queues.setdefault(session_id, deque()).append(item)
+            if session_id not in scheduled_sessions:
+                scheduled_sessions.add(session_id)
+                ready_sessions.append(session_id)
+        elif kind == "done":
+            session_id = payload
+            in_flight -= 1
+            if session_queues.get(session_id):
+                ready_sessions.append(session_id)
+            else:
+                scheduled_sessions.discard(session_id)
+                session_queues.pop(session_id, None)
 
 @app.post("/api/runs")
 def create_run(request: RunRequest):
@@ -169,7 +199,7 @@ def create_run(request: RunRequest):
             "output": "",
             "created_at": now_iso(),
         }
-    prompt_queue.put((run_id, session_id, repo, prompt))
+    dispatcher_events.put(("prompt", (run_id, session_id, repo, prompt)))
     return {"ok": True, "run_id": run_id, "session_id": session_id}
 
 
