@@ -6,8 +6,11 @@ const newSessionButton = document.getElementById("new-session");
 const statusEl = document.getElementById("status");
 const outputRunsEl = document.getElementById("output-runs");
 const outputEmptyEl = document.getElementById("output-empty");
+const sessionTabsEl = document.getElementById("session-tabs");
 const runMetaEl = document.getElementById("run-meta");
 
+const sessions = new Map();
+let activeSessionId = null;
 let posting = false;
 
 function setStatus(status, label) {
@@ -68,8 +71,86 @@ async function loadRepos() {
   }
 }
 
-function createRunBlock(runId, sessionId, repo, prompt) {
+function ensureSession(sessionId) {
+  if (sessions.has(sessionId)) return sessions.get(sessionId);
+
+  const tab = document.createElement("button");
+  tab.type = "button";
+  tab.className = "session-tab";
+  tab.dataset.sessionId = sessionId;
+
+  const label = document.createElement("span");
+  label.textContent = sessionId;
+  const indicator = document.createElement("span");
+  indicator.className = "session-tab-status";
+  tab.appendChild(label);
+  tab.appendChild(indicator);
+  tab.addEventListener("click", () => selectSession(sessionId));
+
+  const pane = document.createElement("div");
+  pane.className = "session-pane";
+  pane.dataset.sessionId = sessionId;
+  pane.style.display = "none";
+
+  sessionTabsEl.appendChild(tab);
+  outputRunsEl.appendChild(pane);
   if (outputEmptyEl) outputEmptyEl.style.display = "none";
+
+  const session = { tab, pane, indicator, runs: [] };
+  sessions.set(sessionId, session);
+  return session;
+}
+
+function updateSessionTab(sessionId) {
+  const session = sessions.get(sessionId);
+  if (!session) return;
+  const statuses = session.runs.map((run) => run.status);
+  let label = "";
+  let className = "session-tab-status";
+  if (statuses.includes("running")) {
+    label = "running";
+    className += " running";
+  } else if (statuses.includes("queued")) {
+    label = "queued";
+  }
+  session.indicator.textContent = label;
+  session.indicator.className = className;
+}
+
+function selectSession(sessionId) {
+  activeSessionId = sessionId;
+  const selected = sessionId ? sessions.get(sessionId) : null;
+
+  for (const session of sessions.values()) {
+    const isActive = session === selected;
+    session.tab.classList.toggle("active", isActive);
+    session.pane.style.display = isActive ? "flex" : "none";
+  }
+
+  if (selected) {
+    sessionInput.value = sessionId;
+    saveSession();
+    if (outputEmptyEl) outputEmptyEl.style.display = "none";
+    runMetaEl.textContent = `Session ${sessionId}`;
+  } else {
+    sessionInput.value = "";
+    saveSession();
+    if (outputEmptyEl) {
+      outputEmptyEl.textContent = sessions.size
+        ? "New session — select a session tab above to view its runs, or submit a prompt."
+        : "No runs yet.";
+      outputEmptyEl.style.display = "";
+    }
+    runMetaEl.textContent = "Submit a prompt to start a session.";
+  }
+}
+
+function createRunBlock(sessionId, runId, repo, prompt) {
+  const session = ensureSession(sessionId);
+  const runState = { status: "queued" };
+  session.runs.push(runState);
+  updateSessionTab(sessionId);
+
   const block = document.createElement("div");
   block.className = "run-block";
 
@@ -90,11 +171,13 @@ function createRunBlock(runId, sessionId, repo, prompt) {
 
   block.appendChild(header);
   block.appendChild(pre);
-  outputRunsEl.appendChild(block);
+  session.pane.appendChild(block);
 
   const setStatus = (value) => {
+    runState.status = value;
     status.className = `run-block-status ${value}`;
     status.textContent = value;
+    updateSessionTab(sessionId);
   };
   const append = (text) => {
     if (pre.textContent === "(queued — waiting for a worker)") pre.textContent = "";
@@ -180,15 +263,15 @@ async function submitRun() {
       saveSession();
     }
     promptInput.value = "";
-    runMetaEl.textContent = `Session ${payload.session_id}`;
     setStatus("succeeded", "Queued");
 
     const runBlock = createRunBlock(
-      payload.run_id,
       payload.session_id,
+      payload.run_id,
       repo,
       prompt
     );
+    selectSession(payload.session_id);
     // Start streaming without blocking follow-up submissions.
     streamRun(payload.run_id, runBlock);
     promptInput.focus();
@@ -205,12 +288,8 @@ promptInput.addEventListener("keydown", (event) => {
 });
 
 newSessionButton.addEventListener("click", () => {
-  sessionInput.value = "";
-  saveSession();
+  selectSession(null);
   setStatus("idle", "Idle");
-  runMetaEl.textContent = "";
-  outputRunsEl.querySelectorAll(".run-block").forEach((el) => el.remove());
-  if (outputEmptyEl) outputEmptyEl.style.display = "";
   promptInput.focus();
 });
 

@@ -234,3 +234,51 @@ button.secondary:hover:not(:disabled) {
   min-height: 100px;
   max-height: 360px;
 }
+
+.session-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.session-tabs:empty {
+  display: none;
+}
+
+.session-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.82rem;
+}
+
+.session-tab:hover:not(:disabled) {
+  background: var(--bg);
+}
+
+.session-tab.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.session-tab-status {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.session-tab-status.running {
+  color: var(--accent);
+}
+
+.session-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
