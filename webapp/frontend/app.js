@@ -4,23 +4,20 @@ const promptInput = document.getElementById("prompt");
 const submitButton = document.getElementById("submit");
 const newSessionButton = document.getElementById("new-session");
 const statusEl = document.getElementById("status");
-const outputEl = document.getElementById("output");
+const outputRunsEl = document.getElementById("output-runs");
+const outputEmptyEl = document.getElementById("output-empty");
 const runMetaEl = document.getElementById("run-meta");
 
-let submitting = false;
+let posting = false;
 
 function setStatus(status, label) {
   statusEl.className = `status ${status}`;
   statusEl.textContent = label;
 }
 
-function setSubmitting(value) {
-  submitting = value;
+function setPosting(value) {
+  posting = value;
   submitButton.disabled = value;
-  newSessionButton.disabled = value;
-  promptInput.disabled = value;
-  sessionInput.disabled = value;
-  repoSelect.disabled = value;
 }
 
 function saveSession() {
@@ -71,11 +68,80 @@ async function loadRepos() {
   }
 }
 
-function appendOutput(text) {
-  const wasNearBottom =
-    outputEl.scrollHeight - outputEl.scrollTop - outputEl.clientHeight < 80;
-  outputEl.textContent += text;
-  if (wasNearBottom) outputEl.scrollTop = outputEl.scrollHeight;
+function createRunBlock(runId, sessionId, repo, prompt) {
+  if (outputEmptyEl) outputEmptyEl.style.display = "none";
+  const block = document.createElement("div");
+  block.className = "run-block";
+
+  const header = document.createElement("div");
+  header.className = "run-block-header";
+  const title = document.createElement("span");
+  title.className = "run-block-title";
+  title.textContent = `${runId} · ${sessionId} · ${repo} · ${prompt}`;
+  const status = document.createElement("span");
+  status.className = "run-block-status queued";
+  status.textContent = "queued";
+  header.appendChild(title);
+  header.appendChild(status);
+
+  const pre = document.createElement("pre");
+  pre.className = "output";
+  pre.textContent = "(queued — waiting for a worker)";
+
+  block.appendChild(header);
+  block.appendChild(pre);
+  outputRunsEl.appendChild(block);
+
+  const setStatus = (value) => {
+    status.className = `run-block-status ${value}`;
+    status.textContent = value;
+  };
+  const append = (text) => {
+    if (pre.textContent === "(queued — waiting for a worker)") pre.textContent = "";
+    const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 80;
+    pre.textContent += text;
+    if (atBottom) pre.scrollTop = pre.scrollHeight;
+  };
+  return { block, pre, setStatus, append };
+}
+
+async function streamRun(runId, runBlock) {
+  try {
+    const streamResponse = await fetch(
+      `/api/runs/${encodeURIComponent(runId)}/stream`
+    );
+    if (!streamResponse.ok) {
+      throw new Error(`Failed to stream run: ${streamResponse.status}`);
+    }
+
+    const reader = streamResponse.body.getReader();
+    const decoder = new TextDecoder();
+    let started = false;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const chunk = decoder.decode(value, { stream: true });
+      if (!started) {
+        started = true;
+        runBlock.setStatus("running");
+      }
+      runBlock.append(chunk);
+    }
+
+    const finalResponse = await fetch(`/api/runs/${encodeURIComponent(runId)}`);
+    if (finalResponse.ok) {
+      const run = await finalResponse.json();
+      runBlock.setStatus(run.status || "succeeded");
+      if (typeof run.output === "string" && run.output.length > 0) {
+        runBlock.pre.textContent = run.output;
+      }
+    } else {
+      runBlock.setStatus("succeeded");
+    }
+  } catch (error) {
+    runBlock.setStatus("failed");
+    runBlock.append(`\n[stream error] ${error.message}\n`);
+  }
 }
 
 async function submitRun() {
@@ -86,13 +152,12 @@ async function submitRun() {
     return;
   }
 
+  if (posting) return;
   const repo = repoSelect.value;
   saveRepo();
   saveSession();
-  setSubmitting(true);
-  setStatus("running", "Starting…");
-  outputEl.textContent = "";
-  runMetaEl.textContent = "";
+  setPosting(true);
+  setStatus("running", "Queuing…");
 
   try {
     const response = await fetch("/api/runs", {
@@ -114,30 +179,23 @@ async function submitRun() {
       sessionInput.value = payload.session_id;
       saveSession();
     }
-    runMetaEl.textContent = `Run ${payload.run_id} · session ${payload.session_id}`;
-    setStatus("running", "Running…");
+    promptInput.value = "";
+    runMetaEl.textContent = `Session ${payload.session_id}`;
+    setStatus("succeeded", "Queued");
 
-    const streamResponse = await fetch(
-      `/api/runs/${encodeURIComponent(payload.run_id)}/stream`
+    const runBlock = createRunBlock(
+      payload.run_id,
+      payload.session_id,
+      repo,
+      prompt
     );
-    if (!streamResponse.ok) {
-      throw new Error(`Failed to stream run: ${streamResponse.status}`);
-    }
-
-    const reader = streamResponse.body.getReader();
-    const decoder = new TextDecoder();
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      appendOutput(decoder.decode(value, { stream: true }));
-    }
-
-    setStatus("succeeded", "Completed");
+    // Start streaming without blocking follow-up submissions.
+    streamRun(payload.run_id, runBlock);
+    promptInput.focus();
   } catch (error) {
     setStatus("failed", `Error: ${error.message}`);
-    appendOutput(`\n${error.message}\n`);
   } finally {
-    setSubmitting(false);
+    setPosting(false);
   }
 }
 
@@ -151,7 +209,8 @@ newSessionButton.addEventListener("click", () => {
   saveSession();
   setStatus("idle", "Idle");
   runMetaEl.textContent = "";
-  outputEl.textContent = "No run yet.";
+  outputRunsEl.querySelectorAll(".run-block").forEach((el) => el.remove());
+  if (outputEmptyEl) outputEmptyEl.style.display = "";
   promptInput.focus();
 });
 

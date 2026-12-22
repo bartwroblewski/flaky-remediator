@@ -183,3 +183,54 @@ button.secondary:hover:not(:disabled) {
   font-size: 0.85rem;
   line-height: 1.45;
 }
+
+.output-runs {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.run-block {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.run-block-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  font-size: 0.8rem;
+}
+
+.run-block-title {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-block-status {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.run-block-status.queued { color: var(--muted); }
+.run-block-status.running { color: var(--accent); border-color: var(--accent); }
+.run-block-status.succeeded { color: var(--success); border-color: var(--success); }
+.run-block-status.failed { color: var(--danger); border-color: var(--danger); }
+
+.run-block .output {
+  margin: 0;
+  border-radius: 0;
+  min-height: 100px;
+  max-height: 360px;
+}
