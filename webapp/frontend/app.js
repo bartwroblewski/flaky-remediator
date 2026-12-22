@@ -105,20 +105,26 @@ async function submitRun() {
       }),
     });
 
+    const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
-      const payload = await response.json().catch(() => ({}));
       throw new Error(payload.detail || `Request failed: ${response.status}`);
     }
 
-    const returnedSessionId = response.headers.get("X-Session-Id");
-    if (returnedSessionId) {
-      sessionInput.value = returnedSessionId;
+    if (payload.session_id) {
+      sessionInput.value = payload.session_id;
       saveSession();
     }
-    runMetaEl.textContent = `Session ${sessionInput.value}`;
+    runMetaEl.textContent = `Run ${payload.run_id} · session ${payload.session_id}`;
     setStatus("running", "Running…");
 
-    const reader = response.body.getReader();
+    const streamResponse = await fetch(
+      `/api/runs/${encodeURIComponent(payload.run_id)}/stream`
+    );
+    if (!streamResponse.ok) {
+      throw new Error(`Failed to stream run: ${streamResponse.status}`);
+    }
+
+    const reader = streamResponse.body.getReader();
     const decoder = new TextDecoder();
     while (true) {
       const { done, value } = await reader.read();

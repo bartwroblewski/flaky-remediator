@@ -2,7 +2,10 @@ import os
 import re
 import subprocess
 import sys
+import threading
+import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -48,41 +51,78 @@ class RunRequest(BaseModel):
 
 app = FastAPI(title="Flaky Remediator Sandbox")
 
+from queue import Queue
 
-def stream_sandbox(
-    session_id: str,
-    repo: str,
-    prompt: str,
-):
-    cmd = [
-        default_sandbox_python(),
-        str(SANDBOX_SCRIPT),
-        "--session-id",
-        session_id,
-        "--repo",
-        repo,
-        "--prompt",
-        prompt,
-    ]
-    yield f"$ {' '.join(cmd)}\n\n"
-    try:
-        process = subprocess.Popen(
-            cmd,
-            cwd=str(SANDBOX_CWD),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
-            env=os.environ.copy(),
-        )
-        assert process.stdout is not None
-        for line in process.stdout:
-            yield line
-        returncode = process.wait()
-        if returncode != 0:
-            yield f"\n[webapp] sandbox process exited with code {returncode}\n"
-    except Exception as exc:
-        yield f"\n[webapp error] {exc}\n"
+prompt_queue: "Queue[tuple[str, str, str, str]]" = Queue()
+runs: dict[str, dict] = {}
+runs_lock = threading.Lock()
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def update_run(run_id: str, **fields) -> None:
+    with runs_lock:
+        run = runs.get(run_id)
+        if run is None:
+            return
+        run.update(fields)
+
+
+def consume_prompts() -> None:
+    while True:
+        run_id, session_id, repo, prompt = prompt_queue.get()
+        try:
+            update_run(run_id, status="running", started_at=now_iso())
+            cmd = [
+                default_sandbox_python(),
+                str(SANDBOX_SCRIPT),
+                "--session-id",
+                session_id,
+                "--repo",
+                repo,
+                "--prompt",
+                prompt,
+            ]
+            output_parts = [f"$ {' '.join(cmd)}\n\n"]
+            last_flush = 0.0
+            returncode = 1
+            try:
+                process = subprocess.Popen(
+                    cmd,
+                    cwd=str(SANDBOX_CWD),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    bufsize=1,
+                )
+                assert process.stdout is not None
+                for line in process.stdout:
+                    output_parts.append(line)
+                    print(line, end="", flush=True)
+                    now = time.monotonic()
+                    if now - last_flush >= 1.0:
+                        update_run(run_id, output="".join(output_parts))
+                        last_flush = now
+                returncode = process.wait()
+            except Exception as exc:
+                output_parts.append(f"\n[webapp error] {exc}\n")
+
+            update_run(
+                run_id,
+                status="succeeded" if returncode == 0 else "failed",
+                output="".join(output_parts),
+                returncode=returncode,
+                finished_at=now_iso(),
+            )
+        finally:
+            prompt_queue.task_done()
+
+
+@app.on_event("startup")
+def start_consumer() -> None:
+    threading.Thread(target=consume_prompts, daemon=True).start()
 
 
 @app.post("/api/runs")
@@ -108,11 +148,53 @@ def create_run(request: RunRequest):
     else:
         session_id = f"sess_{uuid.uuid4().hex[:8]}"
 
-    return StreamingResponse(
-        stream_sandbox(session_id, repo, prompt),
-        media_type="text/plain; charset=utf-8",
-        headers={"X-Session-Id": session_id},
-    )
+    run_id = f"run_{uuid.uuid4().hex[:12]}"
+    with runs_lock:
+        runs[run_id] = {
+            "run_id": run_id,
+            "session_id": session_id,
+            "repo": repo,
+            "prompt": prompt,
+            "status": "queued",
+            "output": "",
+            "created_at": now_iso(),
+        }
+    prompt_queue.put((run_id, session_id, repo, prompt))
+    return {"ok": True, "run_id": run_id, "session_id": session_id}
+
+
+@app.get("/api/runs/{run_id}")
+def get_run(run_id: str) -> dict:
+    with runs_lock:
+        run = runs.get(run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="Run not found")
+        return dict(run)
+
+
+@app.get("/api/runs/{run_id}/stream")
+def stream_run(run_id: str):
+    with runs_lock:
+        if run_id not in runs:
+            raise HTTPException(status_code=404, detail="Run not found")
+
+    def generate():
+        sent = 0
+        while True:
+            with runs_lock:
+                run = runs.get(run_id)
+                if run is None:
+                    return
+                status = run.get("status")
+                output = run.get("output", "")
+            if len(output) > sent:
+                yield output[sent:]
+                sent = len(output)
+            if status not in ("queued", "running"):
+                return
+            time.sleep(0.1)
+
+    return StreamingResponse(generate(), media_type="text/plain; charset=utf-8")
 
 
 @app.get("/api/repos")
