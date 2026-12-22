@@ -5,6 +5,8 @@ import sys
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -22,6 +24,7 @@ SANDBOX_SCRIPT = Path(
 )
 SANDBOX_CWD = Path(os.environ.get("SANDBOX_CWD", REPO_ROOT / "sandbox"))
 SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+MAX_WORKERS = int(os.environ.get("WEBAPP_MAX_WORKERS", "4"))
 
 
 def load_available_repos() -> list[str]:
@@ -49,7 +52,16 @@ class RunRequest(BaseModel):
     repo: Optional[str] = None
 
 
-app = FastAPI(title="Flaky Remediator Sandbox")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
+        threading.Thread(
+            target=dispatch_prompts, args=(executor,), daemon=True
+        ).start()
+        yield
+
+
+app = FastAPI(title="Flaky Remediator Sandbox", lifespan=lifespan)
 
 from queue import Queue
 
@@ -70,60 +82,58 @@ def update_run(run_id: str, **fields) -> None:
         run.update(fields)
 
 
-def consume_prompts() -> None:
-    while True:
-        run_id, session_id, repo, prompt = prompt_queue.get()
+def process_prompt(run_id: str, session_id: str, repo: str, prompt: str) -> None:
+    try:
+        update_run(run_id, status="running", started_at=now_iso())
+        cmd = [
+            default_sandbox_python(),
+            str(SANDBOX_SCRIPT),
+            "--session-id",
+            session_id,
+            "--repo",
+            repo,
+            "--prompt",
+            prompt,
+        ]
+        output_parts = [f"$ {' '.join(cmd)}\n\n"]
+        last_flush = 0.0
+        returncode = 1
         try:
-            update_run(run_id, status="running", started_at=now_iso())
-            cmd = [
-                default_sandbox_python(),
-                str(SANDBOX_SCRIPT),
-                "--session-id",
-                session_id,
-                "--repo",
-                repo,
-                "--prompt",
-                prompt,
-            ]
-            output_parts = [f"$ {' '.join(cmd)}\n\n"]
-            last_flush = 0.0
-            returncode = 1
-            try:
-                process = subprocess.Popen(
-                    cmd,
-                    cwd=str(SANDBOX_CWD),
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    bufsize=1,
-                )
-                assert process.stdout is not None
-                for line in process.stdout:
-                    output_parts.append(line)
-                    print(line, end="", flush=True)
-                    now = time.monotonic()
-                    if now - last_flush >= 1.0:
-                        update_run(run_id, output="".join(output_parts))
-                        last_flush = now
-                returncode = process.wait()
-            except Exception as exc:
-                output_parts.append(f"\n[webapp error] {exc}\n")
-
-            update_run(
-                run_id,
-                status="succeeded" if returncode == 0 else "failed",
-                output="".join(output_parts),
-                returncode=returncode,
-                finished_at=now_iso(),
+            process = subprocess.Popen(
+                cmd,
+                cwd=str(SANDBOX_CWD),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
             )
-        finally:
-            prompt_queue.task_done()
+            assert process.stdout is not None
+            for line in process.stdout:
+                output_parts.append(line)
+                print(line, end="", flush=True)
+                now = time.monotonic()
+                if now - last_flush >= 1.0:
+                    update_run(run_id, output="".join(output_parts))
+                    last_flush = now
+            returncode = process.wait()
+        except Exception as exc:
+            output_parts.append(f"\n[webapp error] {exc}\n")
+
+        update_run(
+            run_id,
+            status="succeeded" if returncode == 0 else "failed",
+            output="".join(output_parts),
+            returncode=returncode,
+            finished_at=now_iso(),
+        )
+    finally:
+        prompt_queue.task_done()
 
 
-@app.on_event("startup")
-def start_consumer() -> None:
-    threading.Thread(target=consume_prompts, daemon=True).start()
-
+def dispatch_prompts(executor: ThreadPoolExecutor) -> None:
+    while True:
+        item = prompt_queue.get()
+        executor.submit(process_prompt, *item)
 
 @app.post("/api/runs")
 def create_run(request: RunRequest):
@@ -209,6 +219,7 @@ def health() -> dict:
         "sandbox_script": str(SANDBOX_SCRIPT),
         "sandbox_cwd": str(SANDBOX_CWD),
         "sandbox_python": default_sandbox_python(),
+        "max_workers": MAX_WORKERS,
     }
 
 
